@@ -31,8 +31,8 @@ PlayerSettings:
   resizableWindow: 1
   useMacAppStoreValidation: 0
   gpuSkinning: 1
-  graphicsJobs: 1
-  stripEngineCode: 1
+  graphicsJobs: 0
+  stripEngineCode: 0
   defaultIsNativeResolution: 1
   defaultScreenWidth: 1920
   defaultScreenHeight: 1080
@@ -49,7 +49,7 @@ PlayerSettings:
   disableDepthAndStencilBuffers: 0
   androidStartInFullscreen: 1
   androidRenderOutsideSafeArea: 1
-  androidUseSwappy: 1
+  androidUseSwappy: 0
   androidBlitType: 0
   androidResizableWindow: 0
   androidDefaultWindowWidth: 1920
@@ -64,9 +64,8 @@ PlayerSettings:
   allowedAutorotateToLandscapeRight: 1
   allowedAutorotateToLandscapeLeft: 1
   useOSAutorotation: 1
-  use32BitDisplayBuffer: 1
   activeInputHandler: 2
-  bundleVersion: 1.0.0
+  bundleVersion: 1.0.1
   applicationIdentifier:
     Android: com.neonsyndicate.openworld
     Standalone: com.neonsyndicate.openworld
@@ -77,10 +76,10 @@ PlayerSettings:
   AndroidTargetArchitectures: 2
   AndroidMinSdkVersion: 28
   AndroidTargetSdkVersion: 35
-  AndroidBundleVersionCode: 1
+  AndroidBundleVersionCode: 2
   AndroidBuildSystem: 1
   AndroidUseAPKExpansionFiles: 0
   m_BuildTargetGraphicsAPIs:
   - m_BuildTarget: AndroidPlayer
-    m_APIs: 150000000b000000
+    m_APIs: 0b00000015000000
     m_Automatic: 0

@@ -3,18 +3,57 @@ using UnityEngine;
 
 public static class NeonSmoothMeshFactory
 {
-    private static Shader _cachedLitShader;
-    private static Shader _cachedUnlitShader;
+    private static Material _litTemplate;
+    private static Material _unlitTemplate;
+    private static Material _emergencyDefaultTemplate;
+
+    private static Material GetSafeLitTemplate()
+    {
+        if (_litTemplate != null) return _litTemplate;
+        _litTemplate = Resources.Load<Material>("NeonMaterials/URP_Lit_Base");
+        if (_litTemplate != null) return _litTemplate;
+
+        Shader s = Shader.Find("Universal Render Pipeline/Lit")
+                ?? Shader.Find("Universal Render Pipeline/Simple Lit")
+                ?? Shader.Find("Standard")
+                ?? Shader.Find("Sprites/Default");
+        if (s != null)
+        {
+            _litTemplate = new Material(s);
+            return _litTemplate;
+        }
+        return GetEmergencyDefaultTemplate();
+    }
+
+    private static Material GetSafeUnlitTemplate()
+    {
+        if (_unlitTemplate != null) return _unlitTemplate;
+        _unlitTemplate = Resources.Load<Material>("NeonMaterials/URP_Unlit_Base");
+        if (_unlitTemplate != null) return _unlitTemplate;
+
+        Shader s = Shader.Find("Universal Render Pipeline/Unlit")
+                ?? Shader.Find("Unlit/Color")
+                ?? Shader.Find("Sprites/Default");
+        if (s != null)
+        {
+            _unlitTemplate = new Material(s);
+            return _unlitTemplate;
+        }
+        return GetSafeLitTemplate();
+    }
+
+    private static Material GetEmergencyDefaultTemplate()
+    {
+        if (_emergencyDefaultTemplate != null) return _emergencyDefaultTemplate;
+        GameObject tmp = GameObject.CreatePrimitive(PrimitiveType.Quad);
+        _emergencyDefaultTemplate = new Material(tmp.GetComponent<Renderer>().sharedMaterial);
+        Object.Destroy(tmp);
+        return _emergencyDefaultTemplate;
+    }
 
     public static Material CreatePbrMaterial(Color baseColor, float metallic, float smoothness, Color? emission = null)
     {
-        if (_cachedLitShader == null)
-        {
-            _cachedLitShader = Shader.Find("Universal Render Pipeline/Lit");
-            if (_cachedLitShader == null) _cachedLitShader = Shader.Find("Standard");
-        }
-
-        Material mat = new Material(_cachedLitShader);
+        Material mat = new Material(GetSafeLitTemplate());
         if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", baseColor);
         if (mat.HasProperty("_Color")) mat.SetColor("_Color", baseColor);
         if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", metallic);
@@ -31,14 +70,14 @@ public static class NeonSmoothMeshFactory
 
     public static Material CreateUnlitEmissiveMaterial(Color color)
     {
-        if (_cachedUnlitShader == null)
-        {
-            _cachedUnlitShader = Shader.Find("Universal Render Pipeline/Unlit");
-            if (_cachedUnlitShader == null) _cachedUnlitShader = Shader.Find("Unlit/Color");
-        }
-        Material mat = new Material(_cachedUnlitShader);
+        Material mat = new Material(GetSafeUnlitTemplate());
         if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", color);
         if (mat.HasProperty("_Color")) mat.SetColor("_Color", color);
+        if (mat.HasProperty("_EmissionColor"))
+        {
+            mat.EnableKeyword("_EMISSION");
+            mat.SetColor("_EmissionColor", color);
+        }
         return mat;
     }
 
