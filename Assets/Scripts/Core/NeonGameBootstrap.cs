@@ -34,14 +34,14 @@ public class NeonGameBootstrap : MonoBehaviour
         Application.targetFrameRate = 60;
         Screen.sleepTimeout = SleepTimeout.NeverSleep;
 
-        // 1. Spawn MainCamera FIRST so Android renders immediately even if any secondary system logs an error
+        // 1. Spawn MainCamera FIRST so Android renders immediately on frame 1
         GameObject mainCamGo = new GameObject("MainCamera");
         mainCamGo.tag = "MainCamera";
         mainCamGo.transform.position = new Vector3(0f, 3.2f, -6.5f);
         mainCamGo.transform.rotation = Quaternion.Euler(14f, 0f, 0f);
         Camera mainCam = mainCamGo.AddComponent<Camera>();
         mainCam.clearFlags = CameraClearFlags.SolidColor;
-        mainCam.backgroundColor = new Color(0.05f, 0.09f, 0.19f, 1f);
+        mainCam.backgroundColor = new Color(0.06f, 0.08f, 0.19f, 1f);
         mainCam.nearClipPlane = 0.2f;
         mainCam.farClipPlane = 380f;
         mainCamGo.AddComponent<AudioListener>();
@@ -50,7 +50,7 @@ public class NeonGameBootstrap : MonoBehaviour
         urpCamData.renderPostProcessing = true;
         urpCamData.antialiasing = AntialiasingMode.FastApproximateAntialiasing;
 
-        // 2. Core Singletons & EventSystem
+        // 2. Core Managers & Touch EventSystem
         SafeStep("CoreManagers", () =>
         {
             gameObject.AddComponent<InputRouter>();
@@ -67,7 +67,7 @@ public class NeonGameBootstrap : MonoBehaviour
             gameObject.AddComponent<ProceduralAudioSynthesizer>();
         });
 
-        // 3. Directional Sun/Moon Light
+        // 3. Punchy Cyberpunk Moonlight + Hemisphere Ambient
         Light sunLight = null;
         SafeStep("Lighting", () =>
         {
@@ -76,14 +76,14 @@ public class NeonGameBootstrap : MonoBehaviour
             sunLight = sunGo.AddComponent<Light>();
             sunLight.type = LightType.Directional;
             sunLight.shadows = LightShadows.Soft;
-            sunLight.intensity = 0.85f;
-            sunLight.color = new Color(0.55f, 0.68f, 0.98f);
-            sunGo.transform.rotation = Quaternion.Euler(35f, 145f, 0f);
+            sunLight.intensity = 1.0f;
+            sunLight.color = new Color(0.58f, 0.72f, 1.0f);
+            sunGo.transform.rotation = Quaternion.Euler(36f, 145f, 0f);
 
             RenderSettings.ambientMode = AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor = new Color(0.22f, 0.30f, 0.48f);
-            RenderSettings.ambientEquatorColor = new Color(0.14f, 0.18f, 0.28f);
-            RenderSettings.ambientGroundColor = new Color(0.08f, 0.09f, 0.14f);
+            RenderSettings.ambientSkyColor = new Color(0.24f, 0.34f, 0.56f);
+            RenderSettings.ambientEquatorColor = new Color(0.18f, 0.16f, 0.32f);
+            RenderSettings.ambientGroundColor = new Color(0.08f, 0.10f, 0.16f);
         });
 
         // 4. URP Post-Processing Volume (Bloom + ACES + Vignette + Speed Motion Blur)
@@ -105,7 +105,7 @@ public class NeonGameBootstrap : MonoBehaviour
             tone.mode.Override(TonemappingMode.ACES);
 
             Vignette vig = profile.Add<Vignette>(true);
-            vig.intensity.Override(0.22f);
+            vig.intensity.Override(0.20f);
 
             MotionBlur blur = profile.Add<MotionBlur>(true);
             blur.intensity.Override(0f);
@@ -128,13 +128,13 @@ public class NeonGameBootstrap : MonoBehaviour
             player = cityBuilder.SpawnPlayer(new Vector3(0f, 0.25f, 0f));
 
             cityBuilder.SpawnVehicle("SportsCoupe_GT", new Vector3(4.5f, 0.65f, 5.5f), Quaternion.Euler(0f, 20f, 0f),
-                new Color(0.05f, 0.72f, 0.95f), false, false, 245f, 13800f, "sports_coupe.glb");
+                new Color(0.05f, 0.78f, 1.0f), false, false, 245f, 13800f, "sports_coupe.glb");
 
             cityBuilder.SpawnVehicle("MuscleCar_V8", new Vector3(-4.8f, 0.65f, 5.8f), Quaternion.Euler(0f, -18f, 0f),
-                new Color(0.92f, 0.14f, 0.24f), false, false, 218f, 13200f, "muscle_car.glb");
+                new Color(0.96f, 0.14f, 0.28f), false, false, 218f, 13200f, "muscle_car.glb");
 
             cityBuilder.SpawnVehicle("PoliceInterceptor_Parked", new Vector3(0f, 0.65f, 15.5f), Quaternion.Euler(0f, 180f, 0f),
-                new Color(0.09f, 0.11f, 0.16f), true, false, 232f, 13600f, "police_interceptor.glb");
+                new Color(0.10f, 0.13f, 0.20f), true, false, 232f, 13600f, "police_interceptor.glb");
 
             for (int i = 0; i < 6; i++)
             {
@@ -142,7 +142,7 @@ public class NeonGameBootstrap : MonoBehaviour
                 var cop = cityBuilder.SpawnVehicle(
                     isSwat ? $"SWAT_Enforcer_{i}" : $"Police_Interceptor_{i}",
                     new Vector3(0f, -40f, 0f), Quaternion.identity,
-                    isSwat ? new Color(0.06f, 0.08f, 0.11f) : new Color(0.09f, 0.12f, 0.18f),
+                    isSwat ? new Color(0.07f, 0.09f, 0.13f) : new Color(0.10f, 0.13f, 0.20f),
                     true, isSwat, isSwat ? 195f : 235f, isSwat ? 18500f : 14200f,
                     isSwat ? "swat_enforcer.glb" : "police_interceptor.glb");
                 policePool.Add(cop);
@@ -150,10 +150,10 @@ public class NeonGameBootstrap : MonoBehaviour
 
             Color[] trafficColors =
             {
-                new Color(0.28f, 0.32f, 0.38f),
-                new Color(0.68f, 0.18f, 0.2f),
-                new Color(0.18f, 0.45f, 0.32f),
-                new Color(0.75f, 0.62f, 0.22f)
+                new Color(0.32f, 0.36f, 0.44f),
+                new Color(0.76f, 0.18f, 0.24f),
+                new Color(0.16f, 0.56f, 0.40f),
+                new Color(0.88f, 0.68f, 0.20f)
             };
             for (int i = 0; i < 10; i++)
             {
@@ -170,11 +170,12 @@ public class NeonGameBootstrap : MonoBehaviour
             }
         });
 
-        // 6. Bind Dynamic Third-Person Camera
-        SafeStep("CameraRig", () =>
+        // 6. Bind Dynamic Third-Person Camera + Atmospheric Falling Rain Streaks
+        SafeStep("CameraAndRain", () =>
         {
             DynamicThirdPersonCamera camCtrl = mainCamGo.AddComponent<DynamicThirdPersonCamera>();
             camCtrl.ConfigureRuntimeCamera(player, ppVol);
+            CreateAmbientRainVfx(mainCamGo.transform);
         });
 
         // 7. Orthographic Minimap Camera + 512x512 RenderTexture
@@ -234,6 +235,37 @@ public class NeonGameBootstrap : MonoBehaviour
         }
     }
 
+    private void CreateAmbientRainVfx(Transform parentCam)
+    {
+        GameObject rainGo = new GameObject("CyberpunkRainVFX");
+        rainGo.transform.SetParent(parentCam, false);
+        rainGo.transform.localPosition = new Vector3(0f, 14f, 16f);
+
+        ParticleSystem ps = rainGo.AddComponent<ParticleSystem>();
+        var main = ps.main;
+        main.loop = true;
+        main.startLifetime = 0.9f;
+        main.startSpeed = 24f;
+        main.startSize = 0.08f;
+        main.maxParticles = 320;
+        main.startColor = new Color(0.65f, 0.85f, 1f, 0.35f);
+        main.simulationSpace = ParticleSystemSimulationSpace.World;
+
+        var shape = ps.shape;
+        shape.shapeType = ParticleSystemShapeType.Box;
+        shape.scale = new Vector3(36f, 2f, 36f);
+        rainGo.transform.localRotation = Quaternion.Euler(96f, 0f, 0f);
+
+        var em = ps.emission;
+        em.rateOverTime = 240f;
+
+        var rend = rainGo.GetComponent<ParticleSystemRenderer>();
+        rend.renderMode = ParticleSystemRenderMode.Stretch;
+        rend.lengthScale = 6.5f;
+        rend.sharedMaterial = NeonSmoothMeshFactory.CreateUnlitEmissiveMaterial(new Color(0.65f, 0.85f, 1f, 0.45f));
+        ps.Play();
+    }
+
     private void SafeStep(string stepName, Action action)
     {
         try
@@ -243,8 +275,7 @@ public class NeonGameBootstrap : MonoBehaviour
         catch (Exception ex)
         {
             string msg = $"[{stepName}] {ex.GetType().Name}: {ex.Message}";
-            Debug.LogError($"[NeonSyndicate] {msg}
-{ex.StackTrace}");
+            Debug.LogError($"[NeonSyndicate] {msg}\n{ex.StackTrace}");
             _bootErrors.Add(msg);
         }
     }
@@ -271,8 +302,6 @@ public class NeonGameBootstrap : MonoBehaviour
         t.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
         t.fontSize = 18;
         t.color = Color.white;
-        t.text = "BOOT DIAGNOSTICS:
-" + string.Join("
-", _bootErrors);
+        t.text = "BOOT DIAGNOSTICS:\n" + string.Join("\n", _bootErrors);
     }
 }

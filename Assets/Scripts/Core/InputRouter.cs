@@ -23,6 +23,7 @@ public class InputRouter : MonoBehaviour
     public float ThrottleInput { get; private set; }
     public float BrakeInput { get; private set; }
     public bool HandbrakeHeld { get; private set; }
+    public bool NitroHeld { get; private set; }
     public bool SirenTogglePressed { get; private set; }
     public bool HornHeld { get; private set; }
 
@@ -37,6 +38,7 @@ public class InputRouter : MonoBehaviour
     private float _touchThrottle;
     private float _touchBrake;
     private bool _touchHandbrake;
+    private bool _touchNitro;
     private bool _touchSirenQueued;
     private bool _touchHorn;
     private bool _manualModeOverride;
@@ -71,7 +73,7 @@ public class InputRouter : MonoBehaviour
         {
             SetInputMode(InputMode.Touch, false);
         }
-        else if (Input.touchCount == 0 && CurrentMode != InputMode.Desktop)
+        else if (Input.touchCount == 0 && !Application.isMobilePlatform && CurrentMode != InputMode.Desktop)
         {
             bool kbUsed = Input.anyKeyDown ||
                           Mathf.Abs(Input.GetAxisRaw("Horizontal")) > 0.1f ||
@@ -109,6 +111,7 @@ public class InputRouter : MonoBehaviour
         ThrottleInput = Mathf.Max(Mathf.Clamp01(kbVert), _touchThrottle);
         BrakeInput = Mathf.Max(Mathf.Clamp01(-kbVert), _touchBrake);
         HandbrakeHeld = Input.GetKey(KeyCode.Space) || _touchHandbrake;
+        NitroHeld = Input.GetKey(KeyCode.LeftShift) || _touchNitro;
         SirenTogglePressed = Input.GetKeyDown(KeyCode.Q) || _touchSirenQueued;
         HornHeld = Input.GetKey(KeyCode.H) || _touchHorn;
 
@@ -153,6 +156,7 @@ public class InputRouter : MonoBehaviour
     public void SetTouchThrottle(float pressure) => _touchThrottle = Mathf.Clamp01(pressure);
     public void SetTouchBrake(float pressure) => _touchBrake = Mathf.Clamp01(pressure);
     public void SetTouchHandbrake(bool held) => _touchHandbrake = held;
+    public void SetTouchNitro(bool held) => _touchNitro = held;
     public void TriggerTouchSiren() => _touchSirenQueued = true;
     public void SetTouchHorn(bool held) => _touchHorn = held;
 }

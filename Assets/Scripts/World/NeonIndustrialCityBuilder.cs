@@ -91,15 +91,43 @@ public class NeonIndustrialCityBuilder : MonoBehaviour
                 tower.transform.localScale = new Vector3(w, h, d);
                 tower.GetComponent<Renderer>().sharedMaterial = facadeMats[blockIdx % facadeMats.Length];
 
-                // Emissive Neon Skyline Trim Strip
+                // Stepped Upper Penthouse Tier + Industrial Rooftop Spire
                 Color neon = neonPalette[blockIdx % neonPalette.Length];
+                Material neonMat = NeonSmoothMeshFactory.CreateUnlitEmissiveMaterial(neon * 3.2f);
+                Material darkSteel = NeonSmoothMeshFactory.CreatePbrMaterial(new Color(0.09f, 0.11f, 0.15f), 0.75f, 0.62f);
+
+                GameObject penthouse = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                penthouse.name = $"Penthouse_{gx}_{gz}";
+                penthouse.transform.SetParent(cityRoot.transform, false);
+                penthouse.transform.position = blockCenter + new Vector3(0f, h + 4.5f, 0f);
+                penthouse.transform.localScale = new Vector3(w * 0.62f, 9f, d * 0.62f);
+                Destroy(penthouse.GetComponent<Collider>());
+                penthouse.GetComponent<Renderer>().sharedMaterial = facadeMats[(blockIdx + 1) % facadeMats.Length];
+
+                GameObject spire = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                spire.name = $"Spire_{gx}_{gz}";
+                spire.transform.SetParent(cityRoot.transform, false);
+                spire.transform.position = blockCenter + new Vector3(0f, h + 13f, 0f);
+                spire.transform.localScale = new Vector3(0.45f, 5.5f, 0.45f);
+                Destroy(spire.GetComponent<Collider>());
+                spire.GetComponent<Renderer>().sharedMaterial = darkSteel;
+
+                // Emissive Neon Roof Crown & Vertical Corner Accents
                 GameObject sign = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                sign.name = $"NeonSign_{gx}_{gz}";
-                sign.transform.SetParent(tower.transform, false);
-                sign.transform.localPosition = new Vector3(0f, 0.38f, -0.51f);
-                sign.transform.localScale = new Vector3(0.75f, 0.08f, 0.04f);
+                sign.name = $"NeonCrown_{gx}_{gz}";
+                sign.transform.SetParent(cityRoot.transform, false);
+                sign.transform.position = blockCenter + new Vector3(0f, h - 1.2f, 0f);
+                sign.transform.localScale = new Vector3(w + 0.6f, 0.9f, d + 0.6f);
                 Destroy(sign.GetComponent<Collider>());
-                sign.GetComponent<Renderer>().sharedMaterial = NeonSmoothMeshFactory.CreateUnlitEmissiveMaterial(neon * 3.8f);
+                sign.GetComponent<Renderer>().sharedMaterial = neonMat;
+
+                GameObject streetAwning = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                streetAwning.name = $"NeonStorefront_{gx}_{gz}";
+                streetAwning.transform.SetParent(cityRoot.transform, false);
+                streetAwning.transform.position = blockCenter + new Vector3(0f, 4.4f, 0f);
+                streetAwning.transform.localScale = new Vector3(w + 0.8f, 0.45f, d + 0.8f);
+                Destroy(streetAwning.GetComponent<Collider>());
+                streetAwning.GetComponent<Renderer>().sharedMaterial = neonMat;
 
                 if (blockIdx % 3 == 0)
                 {
@@ -172,6 +200,51 @@ public class NeonIndustrialCityBuilder : MonoBehaviour
 
         CreateRamp(parent, "OverpassRamp_West", new Vector3(-72f, 3.2f, -31f), new Vector3(0f, 0f, 14f), new Vector3(36f, 0.6f, 13.5f), steelMat);
         CreateRamp(parent, "OverpassRamp_East", new Vector3( 72f, 3.2f, -31f), new Vector3(0f, 0f, -14f), new Vector3(36f, 0.6f, 13.5f), steelMat);
+
+        // Overpass Support Pillars + Cyan Neon Guardrails
+        Material cyanRail = NeonSmoothMeshFactory.CreateUnlitEmissiveMaterial(new Color(0.08f, 0.95f, 1f) * 2.8f);
+        for (int p = -2; p <= 2; p++)
+        {
+            GameObject pillar = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            pillar.name = $"OverpassPillar_{p}";
+            pillar.transform.SetParent(parent, false);
+            pillar.transform.position = new Vector3(p * 24f, 3.3f, -31f);
+            pillar.transform.localScale = new Vector3(1.6f, 3.4f, 1.6f);
+            pillar.GetComponent<Renderer>().sharedMaterial = steelMat;
+        }
+        for (int side = -1; side <= 1; side += 2)
+        {
+            GameObject rail = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            rail.name = side < 0 ? "OverpassRail_S" : "OverpassRail_N";
+            rail.transform.SetParent(parent, false);
+            rail.transform.position = new Vector3(0f, 7.65f, -31f + side * 6.8f);
+            rail.transform.localScale = new Vector3(110f, 0.28f, 0.25f);
+            Destroy(rail.GetComponent<Collider>());
+            rail.GetComponent<Renderer>().sharedMaterial = cyanRail;
+        }
+
+        // Boulevard Streetlamps along Central Avenue
+        Material lampGlow = NeonSmoothMeshFactory.CreateUnlitEmissiveMaterial(new Color(0.55f, 0.92f, 1f) * 3.4f);
+        for (int z = -90; z <= 90; z += 30)
+        {
+            for (int side = -1; side <= 1; side += 2)
+            {
+                GameObject pole = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                pole.name = $"StreetLamp_{z}_{side}";
+                pole.transform.SetParent(parent, false);
+                pole.transform.position = new Vector3(side * 14f, 3.8f, z);
+                pole.transform.localScale = new Vector3(0.22f, 3.8f, 0.22f);
+                Destroy(pole.GetComponent<Collider>());
+                pole.GetComponent<Renderer>().sharedMaterial = steelMat;
+
+                GameObject head = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                head.transform.SetParent(pole.transform, false);
+                head.transform.localPosition = new Vector3(-side * 2.5f, 0.98f, 0f);
+                head.transform.localScale = new Vector3(6.5f, 0.06f, 1.6f);
+                Destroy(head.GetComponent<Collider>());
+                head.GetComponent<Renderer>().sharedMaterial = lampGlow;
+            }
+        }
     }
 
     private void CreateRamp(Transform parent, string name, Vector3 pos, Vector3 euler, Vector3 scale, Material mat)
@@ -404,6 +477,9 @@ public class NeonIndustrialCityBuilder : MonoBehaviour
             steerPivot.transform, lHandIK.transform, rHandIK.transform, camFocus.transform,
             rw, heads, null, tailRend, redSiren, blueSiren,
             hoodSmoke, engineFire, sparks, explosion);
+
+        ParticleSystem nitroFlame = CreateParticleVfx(root.transform, "NitroFlameVFX", new Color(0.12f, 0.85f, 1f, 0.95f), 0.36f, 45f, new Vector3(0f, 0.36f, -len * 0.52f));
+        ctrl.SetNitroFlameVfx(nitroFlame);
 
         if (NeonAssetRegistry.Instance != null && !string.IsNullOrEmpty(glbFileName))
         {

@@ -157,6 +157,22 @@ public class HUDAndTouchControlsManager : MonoBehaviour
         BuildOnFootTouchGroup(touchRootGo.transform);
         BuildDrivingTouchGroup(touchRootGo.transform);
 
+        // Immediately sync Touch vs Desktop mode on Frame 1 (prevents any Android startup race)
+        _isTouchMode = Application.isMobilePlatform || (InputRouter.Instance != null && InputRouter.Instance.CurrentMode == InputMode.Touch);
+        if (_inputModeLabel != null) _inputModeLabel.text = _isTouchMode ? "MODE: TOUCH" : "MODE: DESKTOP";
+        if (_touchControlsRoot != null)
+        {
+            _touchControlsRoot.alpha = _isTouchMode ? 1f : 0f;
+            _touchControlsRoot.interactable = _isTouchMode;
+            _touchControlsRoot.blocksRaycasts = _isTouchMode;
+        }
+        if (_onFootControlsGroup != null)
+        {
+            _onFootControlsGroup.alpha = _isTouchMode ? 1f : 0f;
+            _onFootControlsGroup.interactable = _isTouchMode;
+            _onFootControlsGroup.blocksRaycasts = _isTouchMode;
+        }
+
         return radar;
     }
 
@@ -213,13 +229,15 @@ public class HUDAndTouchControlsManager : MonoBehaviour
         // Right Progressive Pedals & Controls
         GameObject gasBtn = CreateTactileButton("GAS", drivingGo.transform, new Vector2(-95f, 145f), new Vector2(98f, 175f), new Color(0.15f, 0.92f, 0.45f, 0.8f));
         GameObject brakeBtn = CreateTactileButton("BRK", drivingGo.transform, new Vector2(-212f, 115f), new Vector2(96f, 125f), new Color(1f, 0.25f, 0.32f, 0.8f));
-        GameObject driftBtn = CreateTactileButton("DRIFT", drivingGo.transform, new Vector2(-325f, 100f), new Vector2(92f, 92f), new Color(1f, 0.72f, 0.14f, 0.8f));
+        GameObject driftBtn = CreateTactileButton("DRIFT", drivingGo.transform, new Vector2(-325f, 100f), new Vector2(92f, 92f), new Color(1f, 0.72f, 0.14f, 0.82f));
+        GameObject nitroBtn = CreateTactileButton("NITRO", drivingGo.transform, new Vector2(-325f, 212f), new Vector2(92f, 92f), new Color(0.08f, 0.88f, 1f, 0.86f));
         GameObject sirenBtn = CreateTactileButton("SIREN", drivingGo.transform, new Vector2(-212f, 250f), new Vector2(88f, 68f), new Color(0.2f, 0.55f, 1f, 0.82f));
         GameObject exitBtn = CreateTactileButton("EXIT", drivingGo.transform, new Vector2(-95f, 290f), new Vector2(88f, 68f), new Color(0.95f, 0.35f, 0.25f, 0.85f));
 
         BindProgressivePedal(gasBtn.GetComponent<RectTransform>(), p => InputRouter.Instance?.SetTouchThrottle(p));
         BindProgressivePedal(brakeBtn.GetComponent<RectTransform>(), p => InputRouter.Instance?.SetTouchBrake(p));
         BindHold(driftBtn, held => InputRouter.Instance?.SetTouchHandbrake(held));
+        BindHold(nitroBtn, held => InputRouter.Instance?.SetTouchNitro(held));
         BindTap(exitBtn, () => InputRouter.Instance?.TriggerTouchInteract());
         BindEvent(sirenBtn, EventTriggerType.PointerDown, _ =>
         {
@@ -435,6 +453,7 @@ public class HUDAndTouchControlsManager : MonoBehaviour
         InputRouter.Instance?.SetTouchSteer(0f);
         InputRouter.Instance?.SetTouchThrottle(0f);
         InputRouter.Instance?.SetTouchBrake(0f);
+        InputRouter.Instance?.SetTouchNitro(false);
     }
 
     private void HandleNearbyVehicleChanged(ArcadeSimVehicleController vehicle) => _hasNearbyVehicle = vehicle != null;

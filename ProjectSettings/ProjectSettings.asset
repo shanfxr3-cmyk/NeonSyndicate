@@ -64,8 +64,8 @@ PlayerSettings:
   allowedAutorotateToLandscapeRight: 1
   allowedAutorotateToLandscapeLeft: 1
   useOSAutorotation: 1
-  activeInputHandler: 2
-  bundleVersion: 1.0.1
+  activeInputHandler: 0
+  bundleVersion: 1.0.2
   applicationIdentifier:
     Android: com.neonsyndicate.openworld
     Standalone: com.neonsyndicate.openworld
@@ -76,7 +76,7 @@ PlayerSettings:
   AndroidTargetArchitectures: 2
   AndroidMinSdkVersion: 28
   AndroidTargetSdkVersion: 35
-  AndroidBundleVersionCode: 2
+  AndroidBundleVersionCode: 3
   AndroidBuildSystem: 1
   AndroidUseAPKExpansionFiles: 0
   m_BuildTargetGraphicsAPIs:

@@ -97,6 +97,9 @@ public class ArcadeSimVehicleController : MonoBehaviour
     private float _throttleInput;
     private float _brakeInput;
     private bool _handbrakeHeld;
+    private bool _nitroHeld;
+    private float _nitroFuel = 1f;
+    private ParticleSystem _nitroFlameVfx;
     private float _smoothedSteer;
     private float _sirenTimer;
     private float _driftAccumulator;
@@ -224,6 +227,8 @@ public class ArcadeSimVehicleController : MonoBehaviour
         }
     }
 
+    public void SetNitroFlameVfx(ParticleSystem flameVfx) => _nitroFlameVfx = flameVfx;
+
     private void OnEnable()
     {
         GameEventBus.OnTimeOfDayChanged += HandleTimeOfDayChanged;
@@ -244,6 +249,7 @@ public class ArcadeSimVehicleController : MonoBehaviour
             _throttleInput = InputRouter.Instance.ThrottleInput;
             _brakeInput = InputRouter.Instance.BrakeInput;
             _handbrakeHeld = InputRouter.Instance.HandbrakeHeld;
+            _nitroHeld = InputRouter.Instance.NitroHeld;
 
             if (isPoliceVehicle && InputRouter.Instance.SirenTogglePressed)
             {
@@ -298,6 +304,19 @@ public class ArcadeSimVehicleController : MonoBehaviour
         if (groundedCount > 0)
         {
             _rb.AddForce(-transform.up * (downforceFactor * SpeedMs), ForceMode.Force);
+
+            bool boosting = IsOccupied && !_isAIControlled && _nitroHeld && _nitroFuel > 0.04f && SpeedKmh < maxSpeedKmh * 1.28f;
+            if (boosting)
+            {
+                _nitroFuel = Mathf.Max(0f, _nitroFuel - 0.34f * Time.fixedDeltaTime);
+                _rb.AddForce(transform.forward * (maxDriveForce * 0.92f), ForceMode.Force);
+                if (_nitroFlameVfx != null && !_nitroFlameVfx.isPlaying) _nitroFlameVfx.Play();
+            }
+            else
+            {
+                _nitroFuel = Mathf.Min(1f, _nitroFuel + 0.14f * Time.fixedDeltaTime);
+                if (_nitroFlameVfx != null && _nitroFlameVfx.isPlaying) _nitroFlameVfx.Stop();
+            }
         }
 
         if (IsOccupied && !_isAIControlled)

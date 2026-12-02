@@ -458,14 +458,14 @@ public class WantedAndPoliceAI : MonoBehaviour
         {
             float sunAngle = ((_timeOfDay24 / 24f) * 360f) - 90f;
             sunMoonLight.transform.rotation = Quaternion.Euler(sunAngle, 145f, 0f);
-            sunMoonLight.intensity = isNight ? 0.38f : 1.15f;
-            sunMoonLight.color = isNight ? new Color(0.38f, 0.52f, 0.92f) : new Color(1f, 0.94f, 0.86f);
+            sunMoonLight.intensity = isNight ? 0.95f : 1.35f;
+            sunMoonLight.color = isNight ? new Color(0.56f, 0.70f, 1.0f) : new Color(1f, 0.94f, 0.86f);
         }
 
         RenderSettings.fog = true;
         RenderSettings.fogMode = FogMode.ExponentialSquared;
-        RenderSettings.fogDensity = _isRaining ? 0.0075f : (isNight ? 0.005f : 0.002f);
-        RenderSettings.fogColor = isNight ? new Color(0.04f, 0.06f, 0.13f) : new Color(0.55f, 0.62f, 0.72f);
+        RenderSettings.fogDensity = _isRaining ? 0.0042f : (isNight ? 0.0032f : 0.0016f);
+        RenderSettings.fogColor = isNight ? new Color(0.06f, 0.08f, 0.18f) : new Color(0.55f, 0.62f, 0.72f);
 
         if (wetAsphaltMaterial != null && wetAsphaltMaterial.HasProperty(SmoothnessId))
         {

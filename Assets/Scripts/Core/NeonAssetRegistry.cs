@@ -74,6 +74,37 @@ public class NeonAssetRegistry : MonoBehaviour
         foreach (Transform child in holder.GetComponentsInChildren<Transform>(true))
         {
             child.gameObject.layer = targetLayer;
+            Renderer rend = child.GetComponent<Renderer>();
+            if (rend != null)
+            {
+                Material[] mats = rend.sharedMaterials;
+                bool patched = false;
+                for (int m = 0; m < mats.Length; m++)
+                {
+                    Material mat = mats[m];
+                    if (mat == null || mat.shader == null || mat.shader.name == "Hidden/InternalErrorShader" || !mat.shader.isSupported)
+                    {
+                        Color tint = Color.white;
+                        Texture mainTex = null;
+                        if (mat != null)
+                        {
+                            if (mat.HasProperty("_BaseColor")) tint = mat.GetColor("_BaseColor");
+                            else if (mat.HasProperty("_Color")) tint = mat.GetColor("_Color");
+                            if (mat.HasProperty("_BaseMap")) mainTex = mat.GetTexture("_BaseMap");
+                            else if (mat.HasProperty("_MainTex")) mainTex = mat.GetTexture("_MainTex");
+                        }
+                        Material safeMat = NeonSmoothMeshFactory.CreatePbrMaterial(tint, 0.25f, 0.55f);
+                        if (mainTex != null)
+                        {
+                            safeMat.mainTexture = mainTex;
+                            if (safeMat.HasProperty("_BaseMap")) safeMat.SetTexture("_BaseMap", mainTex);
+                        }
+                        mats[m] = safeMat;
+                        patched = true;
+                    }
+                }
+                if (patched) rend.sharedMaterials = mats;
+            }
         }
 
         return holder;
