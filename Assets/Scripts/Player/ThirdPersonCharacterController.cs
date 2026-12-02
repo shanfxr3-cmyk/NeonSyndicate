@@ -273,6 +273,7 @@ public class ThirdPersonCharacterController : MonoBehaviour
 
         _nextAttackTime = Time.time + attackCooldown;
         _attackAnimTimer = 0.28f;
+        GameEventBus.RaisePlayerCombatAction();
         if (animator != null && animator.runtimeAnimatorController != null) animator.SetTrigger(HashAttack);
 
         Vector3 origin = transform.position + Vector3.up * 1.25f;

@@ -9,37 +9,38 @@ public class DynamicThirdPersonCamera : MonoBehaviour
     [SerializeField] private ThirdPersonCharacterController playerController;
     [SerializeField] private LayerMask collisionMask = ~((1 << 6) | (1 << 7) | (1 << 9) | (1 << 10));
 
-    [Header("On-Foot & Driving Offsets")]
-    [SerializeField] private Vector3 onFootOffset = new Vector3(0.45f, 1.6f, -3.9f);
-    [SerializeField] private Vector3 aimOffset = new Vector3(0.75f, 1.62f, -2.1f);
-    [SerializeField] private Vector3 drivingOffset = new Vector3(0f, 2.25f, -6.4f);
-    [SerializeField] private float minPitch = -32f;
-    [SerializeField] private float maxPitch = 62f;
-    [SerializeField] private float drivingAutoAlignDelay = 1.4f;
-    [SerializeField] private float drivingAutoAlignSpeed = 3.8f;
+    [Header("GTA 5 / GTA 6 Framing Offsets (relative to shoulder / car roof pivot)")]
+    [SerializeField] private Vector3 onFootOffset = new Vector3(0.52f, 0.14f, -3.15f);
+    [SerializeField] private Vector3 aimOffset = new Vector3(0.72f, 0.12f, -1.95f);
+    [SerializeField] private Vector3 drivingOffset = new Vector3(0f, 0.72f, -4.85f);
+    [SerializeField] private float minPitch = -22f;
+    [SerializeField] private float maxPitch = 48f;
+    [SerializeField] private float drivingAutoAlignDelay = 1.25f;
+    [SerializeField] private float drivingAutoAlignSpeed = 4.2f;
 
-    [Header("Speed FOV & URP Post-Processing")]
-    [SerializeField] private float baseFov = 64f;
-    [SerializeField] private float maxSpeedFov = 88f;
+    [Header("Speed FOV & Subtle URP Motion Blur")]
+    [SerializeField] private float baseFov = 60f;
+    [SerializeField] private float maxSpeedFov = 80f;
     [SerializeField] private float fovSmoothSpeed = 6f;
     [SerializeField] private Volume postProcessVolume;
-    [SerializeField] private float maxMotionBlurIntensity = 0.45f;
+    [SerializeField] private float maxMotionBlurIntensity = 0.28f;
 
     [Header("Spring-Arm & Trauma Shake")]
-    [SerializeField] private float collisionRadius = 0.28f;
-    [SerializeField] private float positionSmoothSpeed = 14f;
-    [SerializeField] private float traumaDecayRate = 1.55f;
-    [SerializeField] private float maxShakePos = 0.35f;
-    [SerializeField] private float maxShakeAngle = 2.8f;
+    [SerializeField] private float collisionRadius = 0.25f;
+    [SerializeField] private float positionSmoothSpeed = 16f;
+    [SerializeField] private float traumaDecayRate = 1.65f;
+    [SerializeField] private float maxShakePos = 0.28f;
+    [SerializeField] private float maxShakeAngle = 2.2f;
 
     private Camera _cam;
     private MotionBlur _motionBlur;
     private ArcadeSimVehicleController _activeVehicle;
     private float _yaw;
-    private float _pitch = 14f;
+    private float _pitch = 7.5f;
     private float _trauma;
     private float _manualLookCooldown;
     private float _currentArmLength;
+    private int _cameraPresetIndex; // 0 = Standard GTA, 1 = Wide Chase, 2 = Close / Hood
 
     private void Awake()
     {
@@ -62,6 +63,7 @@ public class DynamicThirdPersonCamera : MonoBehaviour
         GameEventBus.OnVehicleEntered += HandleVehicleEntered;
         GameEventBus.OnVehicleExited += HandleVehicleExited;
         GameEventBus.OnCameraTrauma += HandleCameraTrauma;
+        GameEventBus.OnCameraCycleRequested += HandleCameraCycle;
     }
 
     private void OnDisable()
@@ -69,6 +71,7 @@ public class DynamicThirdPersonCamera : MonoBehaviour
         GameEventBus.OnVehicleEntered -= HandleVehicleEntered;
         GameEventBus.OnVehicleExited -= HandleVehicleExited;
         GameEventBus.OnCameraTrauma -= HandleCameraTrauma;
+        GameEventBus.OnCameraCycleRequested -= HandleCameraCycle;
     }
 
     private void LateUpdate()
@@ -88,19 +91,32 @@ public class DynamicThirdPersonCamera : MonoBehaviour
         else if (isDriving)
         {
             if (_manualLookCooldown > 0f) _manualLookCooldown -= Time.deltaTime;
-            else if (_activeVehicle.SpeedKmh > 10f)
+            else if (_activeVehicle.SpeedKmh > 8f)
             {
                 _yaw = Mathf.LerpAngle(_yaw, _activeVehicle.transform.eulerAngles.y, drivingAutoAlignSpeed * Time.deltaTime);
-                _pitch = Mathf.Lerp(_pitch, 12f, drivingAutoAlignSpeed * Time.deltaTime);
+                _pitch = Mathf.Lerp(_pitch, 9.5f, drivingAutoAlignSpeed * Time.deltaTime);
             }
         }
 
         float speedNorm = isDriving ? Mathf.Clamp01(_activeVehicle.SpeedKmh / 220f) : 0f;
         bool isAiming = !isDriving && InputRouter.Instance != null && InputRouter.Instance.IsAiming;
 
+        Vector3 presetDriving = _cameraPresetIndex switch
+        {
+            1 => new Vector3(0f, 1.15f, -6.1f),
+            2 => new Vector3(0f, 0.42f, -1.65f),
+            _ => drivingOffset
+        };
+        Vector3 presetFoot = _cameraPresetIndex switch
+        {
+            1 => new Vector3(0.58f, 0.25f, -4.15f),
+            2 => new Vector3(0.42f, 0.08f, -2.35f),
+            _ => onFootOffset
+        };
+
         Vector3 targetOffset = isDriving
-            ? drivingOffset + new Vector3(0f, 0f, -speedNorm * 1.15f)
-            : (isAiming ? aimOffset : onFootOffset);
+            ? presetDriving + new Vector3(0f, 0f, -speedNorm * 0.9f)
+            : (isAiming ? aimOffset : presetFoot);
 
         Quaternion orbitRot = Quaternion.Euler(_pitch, _yaw, 0f);
         Vector3 anchorPos = pivot.position + Vector3.up * targetOffset.y + orbitRot * new Vector3(targetOffset.x, 0f, 0f);
@@ -120,6 +136,9 @@ public class DynamicThirdPersonCamera : MonoBehaviour
         _currentArmLength = Mathf.Lerp(_currentArmLength, targetArm, smoothRate * Time.deltaTime);
 
         Vector3 desiredPos = anchorPos + backDir * _currentArmLength;
+
+        // Keep camera cleanly above ground level
+        if (desiredPos.y < 0.45f) desiredPos.y = 0.45f;
 
         Vector3 shakeOffset = Vector3.zero;
         Quaternion shakeRot = Quaternion.identity;
@@ -153,9 +172,20 @@ public class DynamicThirdPersonCamera : MonoBehaviour
     private void HandleVehicleEntered(ArcadeSimVehicleController vehicle)
     {
         _activeVehicle = vehicle;
-        _manualLookCooldown = 0.25f;
+        _manualLookCooldown = 0.15f;
+        _pitch = 9.5f;
     }
 
-    private void HandleVehicleExited(ArcadeSimVehicleController vehicle) => _activeVehicle = null;
+    private void HandleVehicleExited(ArcadeSimVehicleController vehicle)
+    {
+        _activeVehicle = null;
+        _pitch = 7.5f;
+    }
+
     private void HandleCameraTrauma(float amount) => _trauma = Mathf.Clamp01(_trauma + amount);
+
+    private void HandleCameraCycle()
+    {
+        _cameraPresetIndex = (_cameraPresetIndex + 1) % 3;
+    }
 }

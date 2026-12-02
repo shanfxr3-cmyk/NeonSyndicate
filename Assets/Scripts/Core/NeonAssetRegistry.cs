@@ -14,12 +14,8 @@ public class NeonAssetRegistry : MonoBehaviour
     {
         { "player_character.glb", "https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/models/gltf/Soldier.glb" },
         { "pedestrian.glb", "https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/models/gltf/Michelle.glb" },
-        { "cyber_npc.glb", "https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/models/gltf/Xbot.glb" },
-        { "sports_coupe.glb", "https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/models/gltf/ferrari.glb" },
-        { "muscle_car.glb", "https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/models/gltf/ferrari.glb" },
-        { "police_interceptor.glb", "https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/models/gltf/ferrari.glb" },
-        { "swat_enforcer.glb", "https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/models/gltf/ferrari.glb" },
-        { "traffic_sedan.glb", "https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/models/gltf/ferrari.glb" }
+        { "civilian_alt.glb", "https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/models/gltf/Xbot.glb" },
+        { "sports_coupe.glb", "https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/models/gltf/ferrari.glb" }
     };
 
     private readonly Dictionary<string, Task<GltfImport>> _importTasks = new Dictionary<string, Task<GltfImport>>();
@@ -44,6 +40,16 @@ public class NeonAssetRegistry : MonoBehaviour
         _ownedImports.Clear();
     }
 
+    private string ResolveCanonicalKey(string fileName)
+    {
+        if (fileName == "muscle_car.glb" || fileName == "police_interceptor.glb" ||
+            fileName == "swat_enforcer.glb" || fileName == "traffic_sedan.glb")
+        {
+            return "sports_coupe.glb";
+        }
+        return fileName;
+    }
+
     public async Task<GameObject> InstantiateGlbModelAsync(
         string fileName,
         Transform targetParent,
@@ -53,61 +59,87 @@ public class NeonAssetRegistry : MonoBehaviour
     {
         if (targetParent == null || string.IsNullOrEmpty(fileName)) return null;
 
-        GltfImport gltfImport = await GetOrLoadGltfImportAsync(fileName);
+        string canonical = ResolveCanonicalKey(fileName);
+        string resourceName = "Models/" + Path.GetFileNameWithoutExtension(canonical);
+
+        // PATH 1 (FASTEST & 100% NATIVE): Pre-imported native Unity Prefab compiled on Cloud Build!
+        GameObject nativePrefab = Resources.Load<GameObject>(resourceName);
+        if (nativePrefab != null)
+        {
+            GameObject holder = new GameObject($"NativeModel_{Path.GetFileNameWithoutExtension(canonical)}");
+            holder.transform.SetParent(targetParent, false);
+            holder.transform.localPosition = localOffset;
+            holder.transform.localRotation = Quaternion.Euler(localEuler);
+            holder.transform.localScale = localScale;
+
+            GameObject instance = Instantiate(nativePrefab, holder.transform, false);
+            instance.transform.localPosition = Vector3.zero;
+            instance.transform.localRotation = Quaternion.identity;
+            instance.transform.localScale = Vector3.one;
+
+            RepairLoadedRenderers(holder, targetParent.gameObject.layer);
+            return holder;
+        }
+
+        // PATH 2 (BACKUP): Runtime glTFast loader from StreamingAssets / Persistent Cache / HTTPS
+        GltfImport gltfImport = await GetOrLoadGltfImportAsync(canonical);
         if (gltfImport == null) return null;
 
-        GameObject holder = new GameObject($"GLB_{Path.GetFileNameWithoutExtension(fileName)}");
-        holder.transform.SetParent(targetParent, false);
-        holder.transform.localPosition = localOffset;
-        holder.transform.localRotation = Quaternion.Euler(localEuler);
-        holder.transform.localScale = localScale;
+        GameObject glbHolder = new GameObject($"GLB_{Path.GetFileNameWithoutExtension(canonical)}");
+        glbHolder.transform.SetParent(targetParent, false);
+        glbHolder.transform.localPosition = localOffset;
+        glbHolder.transform.localRotation = Quaternion.Euler(localEuler);
+        glbHolder.transform.localScale = localScale;
 
-        var instantiator = new GameObjectInstantiator(gltfImport, holder.transform);
+        var instantiator = new GameObjectInstantiator(gltfImport, glbHolder.transform);
         bool ok = await gltfImport.InstantiateMainSceneAsync(instantiator);
         if (!ok)
         {
-            Destroy(holder);
+            Destroy(glbHolder);
             return null;
         }
 
-        int targetLayer = targetParent.gameObject.layer;
-        foreach (Transform child in holder.GetComponentsInChildren<Transform>(true))
+        RepairLoadedRenderers(glbHolder, targetParent.gameObject.layer);
+        return glbHolder;
+    }
+
+    private void RepairLoadedRenderers(GameObject root, int targetLayer)
+    {
+        foreach (Transform child in root.GetComponentsInChildren<Transform>(true))
         {
             child.gameObject.layer = targetLayer;
             Renderer rend = child.GetComponent<Renderer>();
-            if (rend != null)
-            {
-                Material[] mats = rend.sharedMaterials;
-                bool patched = false;
-                for (int m = 0; m < mats.Length; m++)
-                {
-                    Material mat = mats[m];
-                    if (mat == null || mat.shader == null || mat.shader.name == "Hidden/InternalErrorShader" || !mat.shader.isSupported)
-                    {
-                        Color tint = Color.white;
-                        Texture mainTex = null;
-                        if (mat != null)
-                        {
-                            if (mat.HasProperty("_BaseColor")) tint = mat.GetColor("_BaseColor");
-                            else if (mat.HasProperty("_Color")) tint = mat.GetColor("_Color");
-                            if (mat.HasProperty("_BaseMap")) mainTex = mat.GetTexture("_BaseMap");
-                            else if (mat.HasProperty("_MainTex")) mainTex = mat.GetTexture("_MainTex");
-                        }
-                        Material safeMat = NeonSmoothMeshFactory.CreatePbrMaterial(tint, 0.25f, 0.55f);
-                        if (mainTex != null)
-                        {
-                            safeMat.mainTexture = mainTex;
-                            if (safeMat.HasProperty("_BaseMap")) safeMat.SetTexture("_BaseMap", mainTex);
-                        }
-                        mats[m] = safeMat;
-                        patched = true;
-                    }
-                }
-                if (patched) rend.sharedMaterials = mats;
-            }
-        }
+            if (rend == null) continue;
 
-        return holder;
+            Material[] mats = rend.sharedMaterials;
+            bool patched = false;
+            for (int m = 0; m < mats.Length; m++)
+            {
+                Material mat = mats[m];
+                if (mat == null || mat.shader == null || mat.shader.name == "Hidden/InternalErrorShader" || !mat.shader.isSupported)
+                {
+                    Color tint = Color.white;
+                    Texture mainTex = null;
+                    if (mat != null)
+                    {
+                        if (mat.HasProperty("_BaseColor")) tint = mat.GetColor("_BaseColor");
+                        else if (mat.HasProperty("_Color")) tint = mat.GetColor("_Color");
+                        if (mat.HasProperty("_BaseMap")) mainTex = mat.GetTexture("_BaseMap");
+                        else if (mat.HasProperty("_MainTex")) mainTex = mat.GetTexture("_MainTex");
+                        else if (mat.HasProperty("baseColorTexture")) mainTex = mat.GetTexture("baseColorTexture");
+                    }
+                    Material safeMat = NeonSmoothMeshFactory.CreatePbrMaterial(tint, 0.2f, 0.5f);
+                    if (mainTex != null)
+                    {
+                        safeMat.mainTexture = mainTex;
+                        if (safeMat.HasProperty("_BaseMap")) safeMat.SetTexture("_BaseMap", mainTex);
+                    }
+                    mats[m] = safeMat;
+                    patched = true;
+                }
+            }
+            if (patched) rend.sharedMaterials = mats;
+        }
     }
 
     public async void TryUpgradeVehicleVisualAsync(
@@ -119,7 +151,6 @@ public class NeonAssetRegistry : MonoBehaviour
     {
         if (vehicle == null) return;
 
-        // ferrari.glb faces -Z in glTF space; rotating 180 on Y aligns it cleanly with Unity +Z forward
         GameObject mounted = await InstantiateGlbModelAsync(
             glbFileName,
             vehicle.transform,
@@ -144,7 +175,6 @@ public class NeonAssetRegistry : MonoBehaviour
     {
         if (character == null) return;
 
-        // Soldier.glb faces -Z in glTF space; rotating 180 on Y faces Unity +Z movement direction
         GameObject mounted = await InstantiateGlbModelAsync(
             glbFileName,
             character.transform,
@@ -202,43 +232,21 @@ public class NeonAssetRegistry : MonoBehaviour
         }
     }
 
-    private Task<GltfImport> GetOrLoadGltfImportAsync(string requestedFileName)
+    private Task<GltfImport> GetOrLoadGltfImportAsync(string canonicalFileName)
     {
-        // Map shared vehicle variants to bundled sports_coupe.glb if custom variant file is not provided
-        string cacheKey = ResolveCanonicalCacheKey(requestedFileName);
-        if (_importTasks.TryGetValue(cacheKey, out Task<GltfImport> existing))
+        if (_importTasks.TryGetValue(canonicalFileName, out Task<GltfImport> existing))
         {
             return existing;
         }
-
-        Task<GltfImport> loadTask = LoadGltfImportInternalAsync(requestedFileName, cacheKey);
-        _importTasks[cacheKey] = loadTask;
+        Task<GltfImport> loadTask = LoadGltfImportInternalAsync(canonicalFileName);
+        _importTasks[canonicalFileName] = loadTask;
         return loadTask;
     }
 
-    private string ResolveCanonicalCacheKey(string fileName)
+    private async Task<GltfImport> LoadGltfImportInternalAsync(string canonicalFileName)
     {
-        // If custom file exists in persistentDataPath, keep its unique key; otherwise share canonical car asset
-        string persistentPath = Path.Combine(Application.persistentDataPath, "Models", fileName);
-        if (File.Exists(persistentPath)) return fileName;
+        byte[] bytes = await TryReadUrlBytesAsync(BuildStreamingModelUrl(canonicalFileName));
 
-        if (fileName == "muscle_car.glb" || fileName == "police_interceptor.glb" || fileName == "swat_enforcer.glb" || fileName == "traffic_sedan.glb")
-        {
-            return "sports_coupe.glb";
-        }
-        return fileName;
-    }
-
-    private async Task<GltfImport> LoadGltfImportInternalAsync(string requestedFileName, string canonicalFileName)
-    {
-        // Tier 1: Bundled directly inside APK StreamingAssets/Models/ (100% offline!)
-        byte[] bytes = await TryReadUrlBytesAsync(BuildStreamingModelUrl(requestedFileName));
-        if ((bytes == null || bytes.Length < 64) && requestedFileName != canonicalFileName)
-        {
-            bytes = await TryReadUrlBytesAsync(BuildStreamingModelUrl(canonicalFileName));
-        }
-
-        // Tier 2: Cached on device storage from a prior launch
         string cacheDir = Path.Combine(Application.persistentDataPath, "Models");
         string cacheFile = Path.Combine(cacheDir, canonicalFileName);
         if ((bytes == null || bytes.Length < 64) && File.Exists(cacheFile))
@@ -246,7 +254,6 @@ public class NeonAssetRegistry : MonoBehaviour
             try { bytes = File.ReadAllBytes(cacheFile); } catch { bytes = null; }
         }
 
-        // Tier 3: Automatic HTTPS fallback fetch if built without Cloud Build PreExport
         if ((bytes == null || bytes.Length < 64) && RemoteFallbackUrls.TryGetValue(canonicalFileName, out string remoteUrl))
         {
             bytes = await TryReadUrlBytesAsync(remoteUrl);
@@ -257,7 +264,7 @@ public class NeonAssetRegistry : MonoBehaviour
                     Directory.CreateDirectory(cacheDir);
                     File.WriteAllBytes(cacheFile, bytes);
                 }
-                catch { /* Ignore read-only cache errors */ }
+                catch { }
             }
         }
 

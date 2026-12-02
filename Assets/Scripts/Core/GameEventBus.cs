@@ -28,9 +28,13 @@ public struct VehicleTelemetry
 {
     public float SpeedKmh;
     public int Gear;
+    public bool IsReversing;
     public float RpmNormalized;
     public float Throttle;
     public float DriftSlip;
+    public float NitroNormalized;
+    public bool HeadlightsOn;
+    public bool IsPoliceVehicle;
     public bool SirenActive;
     public float HealthNormalized;
 }
@@ -40,6 +44,7 @@ public static class GameEventBus
     public static event Action<float, float> OnPlayerHealthChanged;
     public static event Action<float, float> OnPlayerArmorStaminaChanged;
     public static event Action<int, int, string> OnCashChanged;
+    public static event Action OnPlayerCombatAction;
 
     public static event Action<int, float, bool, float> OnWantedStateChanged;
     public static event Action<CrimeType, Vector3, float> OnCrimeCommitted;
@@ -52,6 +57,7 @@ public static class GameEventBus
 
     public static event Action<InputMode> OnInputModeChanged;
     public static event Action<float> OnCameraTrauma;
+    public static event Action OnCameraCycleRequested;
     public static event Action<float, bool> OnImpactAudio;
     public static event Action<Transform, BlipType> OnRegisterMinimapBlip;
     public static event Action<Transform> OnUnregisterMinimapBlip;
@@ -63,6 +69,7 @@ public static class GameEventBus
         OnPlayerHealthChanged = null;
         OnPlayerArmorStaminaChanged = null;
         OnCashChanged = null;
+        OnPlayerCombatAction = null;
         OnWantedStateChanged = null;
         OnCrimeCommitted = null;
         OnSafehouseTriggered = null;
@@ -72,6 +79,7 @@ public static class GameEventBus
         OnVehicleTelemetryUpdated = null;
         OnInputModeChanged = null;
         OnCameraTrauma = null;
+        OnCameraCycleRequested = null;
         OnImpactAudio = null;
         OnRegisterMinimapBlip = null;
         OnUnregisterMinimapBlip = null;
@@ -86,6 +94,9 @@ public static class GameEventBus
 
     public static void RaiseCashChanged(int totalCash, int delta, string reason) =>
         OnCashChanged?.Invoke(totalCash, delta, reason);
+
+    public static void RaisePlayerCombatAction() =>
+        OnPlayerCombatAction?.Invoke();
 
     public static void RaiseWantedStateChanged(int stars, float heat, bool isSpotted, float evasionProgress) =>
         OnWantedStateChanged?.Invoke(stars, heat, isSpotted, Mathf.Clamp01(evasionProgress));
@@ -113,6 +124,9 @@ public static class GameEventBus
 
     public static void RaiseCameraTrauma(float trauma) =>
         OnCameraTrauma?.Invoke(Mathf.Clamp01(trauma));
+
+    public static void RaiseCameraCycleRequested() =>
+        OnCameraCycleRequested?.Invoke();
 
     public static void RaiseImpactAudio(float intensity, bool isExplosion) =>
         OnImpactAudio?.Invoke(Mathf.Clamp01(intensity), isExplosion);

@@ -34,21 +34,26 @@ public class NeonGameBootstrap : MonoBehaviour
         Application.targetFrameRate = 60;
         Screen.sleepTimeout = SleepTimeout.NeverSleep;
 
-        // 1. Spawn MainCamera FIRST so Android renders immediately on frame 1
+        // 1. Spawn MainCamera FIRST with Sunny Coastal Sky Background & Gradient Sky Dome
         GameObject mainCamGo = new GameObject("MainCamera");
         mainCamGo.tag = "MainCamera";
-        mainCamGo.transform.position = new Vector3(0f, 3.2f, -6.5f);
-        mainCamGo.transform.rotation = Quaternion.Euler(14f, 0f, 0f);
+        mainCamGo.transform.position = new Vector3(0.5f, 1.8f, -3.5f);
+        mainCamGo.transform.rotation = Quaternion.Euler(8f, 0f, 0f);
         Camera mainCam = mainCamGo.AddComponent<Camera>();
         mainCam.clearFlags = CameraClearFlags.SolidColor;
-        mainCam.backgroundColor = new Color(0.06f, 0.08f, 0.19f, 1f);
+        mainCam.backgroundColor = new Color(0.45f, 0.72f, 0.96f, 1f);
         mainCam.nearClipPlane = 0.2f;
-        mainCam.farClipPlane = 380f;
+        mainCam.farClipPlane = 420f;
         mainCamGo.AddComponent<AudioListener>();
 
         UniversalAdditionalCameraData urpCamData = mainCamGo.AddComponent<UniversalAdditionalCameraData>();
         urpCamData.renderPostProcessing = true;
         urpCamData.antialiasing = AntialiasingMode.FastApproximateAntialiasing;
+
+        SafeStep("CoastalSkyDome", () =>
+        {
+            NeonSmoothMeshFactory.CreateDaylightSkyDome(mainCamGo.transform);
+        });
 
         // 2. Core Managers & Touch EventSystem
         SafeStep("CoreManagers", () =>
@@ -67,26 +72,30 @@ public class NeonGameBootstrap : MonoBehaviour
             gameObject.AddComponent<ProceduralAudioSynthesizer>();
         });
 
-        // 3. Punchy Cyberpunk Moonlight + Hemisphere Ambient
+        // 3. Bright Golden-Afternoon California / Vice City Sunlight + Bright Sky Ambient
         Light sunLight = null;
-        SafeStep("Lighting", () =>
+        SafeStep("DaylightLighting", () =>
         {
-            GameObject sunGo = new GameObject("SunMoonLight");
+            GameObject sunGo = new GameObject("SunLight");
             sunGo.transform.SetParent(transform, false);
             sunLight = sunGo.AddComponent<Light>();
             sunLight.type = LightType.Directional;
             sunLight.shadows = LightShadows.Soft;
-            sunLight.intensity = 1.0f;
-            sunLight.color = new Color(0.58f, 0.72f, 1.0f);
-            sunGo.transform.rotation = Quaternion.Euler(36f, 145f, 0f);
+            sunLight.intensity = 2.05f;
+            sunLight.color = new Color(1.0f, 0.96f, 0.88f);
+            sunGo.transform.rotation = Quaternion.Euler(46f, 155f, 0f);
 
             RenderSettings.ambientMode = AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor = new Color(0.24f, 0.34f, 0.56f);
-            RenderSettings.ambientEquatorColor = new Color(0.18f, 0.16f, 0.32f);
-            RenderSettings.ambientGroundColor = new Color(0.08f, 0.10f, 0.16f);
+            RenderSettings.ambientSkyColor = new Color(0.62f, 0.78f, 0.98f);
+            RenderSettings.ambientEquatorColor = new Color(0.86f, 0.84f, 0.78f);
+            RenderSettings.ambientGroundColor = new Color(0.42f, 0.40f, 0.36f);
+            RenderSettings.fog = true;
+            RenderSettings.fogMode = FogMode.ExponentialSquared;
+            RenderSettings.fogDensity = 0.0014f;
+            RenderSettings.fogColor = new Color(0.74f, 0.85f, 0.96f);
         });
 
-        // 4. URP Post-Processing Volume (Bloom + ACES + Vignette + Speed Motion Blur)
+        // 4. Clean Realistic GTA Post-Processing (ACES Filmic + Subtle Sun Glint Bloom — zero neon glare)
         Volume ppVol = null;
         SafeStep("PostProcessing", () =>
         {
@@ -97,15 +106,15 @@ public class NeonGameBootstrap : MonoBehaviour
             VolumeProfile profile = ScriptableObject.CreateInstance<VolumeProfile>();
 
             Bloom bloom = profile.Add<Bloom>(true);
-            bloom.threshold.Override(0.95f);
-            bloom.intensity.Override(1.15f);
-            bloom.scatter.Override(0.62f);
+            bloom.threshold.Override(1.35f);
+            bloom.intensity.Override(0.28f);
+            bloom.scatter.Override(0.55f);
 
             Tonemapping tone = profile.Add<Tonemapping>(true);
             tone.mode.Override(TonemappingMode.ACES);
 
             Vignette vig = profile.Add<Vignette>(true);
-            vig.intensity.Override(0.20f);
+            vig.intensity.Override(0.10f);
 
             MotionBlur blur = profile.Add<MotionBlur>(true);
             blur.intensity.Override(0f);
@@ -113,14 +122,14 @@ public class NeonGameBootstrap : MonoBehaviour
             ppVol.profile = profile;
         });
 
-        // 5. Industrial Neon Metropolis + Vehicles + Rigged Player
+        // 5. Sunlit Modern Coastal Metropolis + Smooth Vehicles + Rigged Player
         NeonIndustrialCityBuilder cityBuilder = null;
         ThirdPersonCharacterController player = null;
         List<ArcadeSimVehicleController> policePool = new List<ArcadeSimVehicleController>();
         List<Transform> trafficPool = new List<Transform>();
         List<Transform> pedPool = new List<Transform>();
 
-        SafeStep("IndustrialMetropolis", () =>
+        SafeStep("ModernCity", () =>
         {
             cityBuilder = gameObject.AddComponent<NeonIndustrialCityBuilder>();
             cityBuilder.BuildIndustrialMetropolis();
@@ -128,13 +137,13 @@ public class NeonGameBootstrap : MonoBehaviour
             player = cityBuilder.SpawnPlayer(new Vector3(0f, 0.25f, 0f));
 
             cityBuilder.SpawnVehicle("SportsCoupe_GT", new Vector3(4.5f, 0.65f, 5.5f), Quaternion.Euler(0f, 20f, 0f),
-                new Color(0.05f, 0.78f, 1.0f), false, false, 245f, 13800f, "sports_coupe.glb");
+                new Color(0.08f, 0.34f, 0.82f), false, false, 245f, 13800f, "sports_coupe.glb");
 
             cityBuilder.SpawnVehicle("MuscleCar_V8", new Vector3(-4.8f, 0.65f, 5.8f), Quaternion.Euler(0f, -18f, 0f),
-                new Color(0.96f, 0.14f, 0.28f), false, false, 218f, 13200f, "muscle_car.glb");
+                new Color(0.84f, 0.12f, 0.14f), false, false, 218f, 13200f, "muscle_car.glb");
 
             cityBuilder.SpawnVehicle("PoliceInterceptor_Parked", new Vector3(0f, 0.65f, 15.5f), Quaternion.Euler(0f, 180f, 0f),
-                new Color(0.10f, 0.13f, 0.20f), true, false, 232f, 13600f, "police_interceptor.glb");
+                new Color(0.12f, 0.13f, 0.15f), true, false, 232f, 13600f, "police_interceptor.glb");
 
             for (int i = 0; i < 6; i++)
             {
@@ -142,7 +151,7 @@ public class NeonGameBootstrap : MonoBehaviour
                 var cop = cityBuilder.SpawnVehicle(
                     isSwat ? $"SWAT_Enforcer_{i}" : $"Police_Interceptor_{i}",
                     new Vector3(0f, -40f, 0f), Quaternion.identity,
-                    isSwat ? new Color(0.07f, 0.09f, 0.13f) : new Color(0.10f, 0.13f, 0.20f),
+                    isSwat ? new Color(0.10f, 0.11f, 0.13f) : new Color(0.14f, 0.15f, 0.17f),
                     true, isSwat, isSwat ? 195f : 235f, isSwat ? 18500f : 14200f,
                     isSwat ? "swat_enforcer.glb" : "police_interceptor.glb");
                 policePool.Add(cop);
@@ -150,10 +159,11 @@ public class NeonGameBootstrap : MonoBehaviour
 
             Color[] trafficColors =
             {
-                new Color(0.32f, 0.36f, 0.44f),
-                new Color(0.76f, 0.18f, 0.24f),
-                new Color(0.16f, 0.56f, 0.40f),
-                new Color(0.88f, 0.68f, 0.20f)
+                new Color(0.86f, 0.87f, 0.89f),
+                new Color(0.55f, 0.58f, 0.62f),
+                new Color(0.68f, 0.14f, 0.16f),
+                new Color(0.14f, 0.36f, 0.52f),
+                new Color(0.88f, 0.72f, 0.22f)
             };
             for (int i = 0; i < 10; i++)
             {
@@ -170,15 +180,14 @@ public class NeonGameBootstrap : MonoBehaviour
             }
         });
 
-        // 6. Bind Dynamic Third-Person Camera + Atmospheric Falling Rain Streaks
-        SafeStep("CameraAndRain", () =>
+        // 6. Bind GTA Over-The-Shoulder / Chase Camera
+        SafeStep("CameraRig", () =>
         {
             DynamicThirdPersonCamera camCtrl = mainCamGo.AddComponent<DynamicThirdPersonCamera>();
             camCtrl.ConfigureRuntimeCamera(player, ppVol);
-            CreateAmbientRainVfx(mainCamGo.transform);
         });
 
-        // 7. Orthographic Minimap Camera + 512x512 RenderTexture
+        // 7. Crisp Daylight Orthographic Minimap Camera + 512x512 RenderTexture
         Camera miniCam = null;
         RenderTexture minimapRT = null;
         SafeStep("MinimapCamera", () =>
@@ -192,14 +201,14 @@ public class NeonGameBootstrap : MonoBehaviour
             miniCam.orthographic = true;
             miniCam.orthographicSize = 68f;
             miniCam.clearFlags = CameraClearFlags.SolidColor;
-            miniCam.backgroundColor = new Color(0.04f, 0.07f, 0.12f);
+            miniCam.backgroundColor = new Color(0.22f, 0.26f, 0.30f);
             miniCam.cullingMask = (1 << 8) | (1 << 9) | (1 << 0);
             miniCam.targetTexture = minimapRT;
             UniversalAdditionalCameraData miniUrpData = miniCamGo.AddComponent<UniversalAdditionalCameraData>();
             miniUrpData.renderPostProcessing = false;
         });
 
-        // 8. Tactical Canvas HUD + Floating Virtual Joystick + Animated Driving Controls
+        // 8. Clean Modern GTA Tactical HUD + Touch Controls
         Canvas hudCanvas = null;
         SafeStep("HUDCanvas", () =>
         {
@@ -215,7 +224,7 @@ public class NeonGameBootstrap : MonoBehaviour
             hud.BuildRuntimeHudAndRadar(miniCam, minimapRT, player != null ? player.transform : transform, mainCam.transform);
         });
 
-        // 9. World Director (Wanted 1-5 Stars, Police/SWAT AI, Traffic/Pedestrian Pools, Rain/Day-Night Cycle)
+        // 9. World Director
         SafeStep("WorldDirector", () =>
         {
             if (cityBuilder != null && player != null)
@@ -233,37 +242,6 @@ public class NeonGameBootstrap : MonoBehaviour
         {
             ShowBootDiagnosticsBanner(hudCanvas.transform);
         }
-    }
-
-    private void CreateAmbientRainVfx(Transform parentCam)
-    {
-        GameObject rainGo = new GameObject("CyberpunkRainVFX");
-        rainGo.transform.SetParent(parentCam, false);
-        rainGo.transform.localPosition = new Vector3(0f, 14f, 16f);
-
-        ParticleSystem ps = rainGo.AddComponent<ParticleSystem>();
-        var main = ps.main;
-        main.loop = true;
-        main.startLifetime = 0.9f;
-        main.startSpeed = 24f;
-        main.startSize = 0.08f;
-        main.maxParticles = 320;
-        main.startColor = new Color(0.65f, 0.85f, 1f, 0.35f);
-        main.simulationSpace = ParticleSystemSimulationSpace.World;
-
-        var shape = ps.shape;
-        shape.shapeType = ParticleSystemShapeType.Box;
-        shape.scale = new Vector3(36f, 2f, 36f);
-        rainGo.transform.localRotation = Quaternion.Euler(96f, 0f, 0f);
-
-        var em = ps.emission;
-        em.rateOverTime = 240f;
-
-        var rend = rainGo.GetComponent<ParticleSystemRenderer>();
-        rend.renderMode = ParticleSystemRenderMode.Stretch;
-        rend.lengthScale = 6.5f;
-        rend.sharedMaterial = NeonSmoothMeshFactory.CreateUnlitEmissiveMaterial(new Color(0.65f, 0.85f, 1f, 0.45f));
-        ps.Play();
     }
 
     private void SafeStep(string stepName, Action action)

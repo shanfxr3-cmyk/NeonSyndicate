@@ -551,17 +551,25 @@ public class ArcadeSimVehicleController : MonoBehaviour
 
     private void PublishTelemetry(float maxSlip)
     {
-        int gear = Mathf.Clamp(Mathf.FloorToInt(SpeedKmh / 42f) + 1, 1, 6);
-        float gearMin = (gear - 1) * 42f;
-        float rpmNorm = Mathf.Clamp01(0.18f + ((SpeedKmh - gearMin) / 48f) * 0.82f);
+        float forwardSpeed = Vector3.Dot(GetLinearVelocity(), transform.forward);
+        bool isRev = forwardSpeed < -0.8f;
+        int gear = isRev ? 0 : Mathf.Clamp(Mathf.FloorToInt(SpeedKmh / 42f) + 1, 1, 6);
+        float gearMin = Mathf.Max(0, gear - 1) * 42f;
+        float rpmNorm = isRev
+            ? Mathf.Clamp01(0.25f + (SpeedKmh / 45f) * 0.75f)
+            : Mathf.Clamp01(0.16f + ((SpeedKmh - gearMin) / 46f) * 0.84f);
 
         GameEventBus.RaiseVehicleTelemetryUpdated(new VehicleTelemetry
         {
             SpeedKmh = SpeedKmh,
             Gear = gear,
+            IsReversing = isRev,
             RpmNormalized = rpmNorm,
             Throttle = _throttleInput,
             DriftSlip = maxSlip,
+            NitroNormalized = _nitroFuel,
+            HeadlightsOn = IsOccupied && !IsDestroyed,
+            IsPoliceVehicle = isPoliceVehicle,
             SirenActive = SirenActive,
             HealthNormalized = _health / maxHealth
         });

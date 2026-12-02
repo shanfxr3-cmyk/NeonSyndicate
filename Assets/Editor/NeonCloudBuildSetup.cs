@@ -12,10 +12,9 @@ using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 
 /// <summary>
-/// Automatically downloads verified smooth rigged 3D .glb assets right inside Unity Cloud Build,
-/// initializes a valid Mobile Forward URP pipeline with PostProcessData across all Quality Levels,
-/// pins all URP/glTFast/UI shaders into Resources + AlwaysIncludedShaders so Android never strips them,
-/// and locks Android IL2CPP ARM64 .APK export.
+/// Downloads verified smooth rigged 3D .glb assets directly into Assets/Resources/Models/
+/// so Unity's glTFast Editor Importer compiles them into native Unity Prefabs on the cloud server
+/// (Draco already decompressed, native URP materials & skeletal animations baked into the APK!).
 /// </summary>
 public class NeonCloudBuildSetup : IPreprocessBuildWithReport
 {
@@ -25,7 +24,7 @@ public class NeonCloudBuildSetup : IPreprocessBuildWithReport
     {
         { "player_character.glb", "https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/models/gltf/Soldier.glb" },
         { "pedestrian.glb", "https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/models/gltf/Michelle.glb" },
-        { "cyber_npc.glb", "https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/models/gltf/Xbot.glb" },
+        { "civilian_alt.glb", "https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/models/gltf/Xbot.glb" },
         { "sports_coupe.glb", "https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/models/gltf/ferrari.glb" }
     };
 
@@ -55,18 +54,18 @@ public class NeonCloudBuildSetup : IPreprocessBuildWithReport
         ConfigureForMobileForwardApk();
     }
 
-    [MenuItem("Neon Syndicate/Auto-Download Real 3D Assets & Configure Mobile APK")]
+    [MenuItem("Neon Syndicate/Auto-Download Smooth 3D Assets & Configure Mobile APK")]
     public static void ConfigureForMobileForwardApk()
     {
         EnsureFolders();
-        DownloadRealGlbAssetsIntoStreamingAssets();
         ConfigureMobileForwardUrpAsset();
         EnsureShaderAnchorsAndAlwaysIncluded();
+        DownloadAndImportNativeGlbPrefabs();
         ConfigureAndroidApkPlayerSettings();
         EnsureBuildSceneRegistered();
         AssetDatabase.SaveAssets();
-        AssetDatabase.Refresh();
-        Debug.Log("[NeonSyndicate] Fixed Mobile Forward URP, Shader Anchors, .GLB assets, and Android ARM64 APK settings ready.");
+        AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+        Debug.Log("[NeonSyndicate] Smooth native 3D prefabs, sunlit Mobile Forward URP, and Android ARM64 APK ready.");
     }
 
     private static void EnsureFolders()
@@ -74,6 +73,7 @@ public class NeonCloudBuildSetup : IPreprocessBuildWithReport
         CreateFolderIfMissing("Assets", "Settings");
         CreateFolderIfMissing("Assets", "Resources");
         CreateFolderIfMissing("Assets/Resources", "NeonMaterials");
+        CreateFolderIfMissing("Assets/Resources", "Models");
         CreateFolderIfMissing("Assets", "StreamingAssets");
         CreateFolderIfMissing("Assets/StreamingAssets", "Models");
     }
@@ -84,38 +84,76 @@ public class NeonCloudBuildSetup : IPreprocessBuildWithReport
             AssetDatabase.CreateFolder(parent, name);
     }
 
-    private static void DownloadRealGlbAssetsIntoStreamingAssets()
+    private static void DownloadAndImportNativeGlbPrefabs()
     {
-        string modelsDir = Path.Combine(Application.dataPath, "StreamingAssets", "Models");
-        Directory.CreateDirectory(modelsDir);
+        string resModelsDir = Path.Combine(Application.dataPath, "Resources", "Models");
+        string streamModelsDir = Path.Combine(Application.dataPath, "StreamingAssets", "Models");
+        Directory.CreateDirectory(resModelsDir);
+        Directory.CreateDirectory(streamModelsDir);
+
+        List<string> importedAssetPaths = new List<string>();
 
         using (HttpClient client = new HttpClient())
         {
-            client.Timeout = TimeSpan.FromSeconds(60);
-            client.DefaultRequestHeaders.UserAgent.ParseAdd("NeonSyndicate-UnityCloudBuild/1.0");
+            client.Timeout = TimeSpan.FromSeconds(75);
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("NeonSyndicate-UnityCloudBuild/2.0");
 
             foreach (var kvp in VerifiedGlbSources)
             {
-                string targetPath = Path.Combine(modelsDir, kvp.Key);
-                if (File.Exists(targetPath) && new FileInfo(targetPath).Length > 10240)
-                {
-                    continue;
-                }
+                string resPath = Path.Combine(resModelsDir, kvp.Key);
+                string streamPath = Path.Combine(streamModelsDir, kvp.Key);
+                string unityAssetPath = $"Assets/Resources/Models/{kvp.Key}";
 
                 try
                 {
-                    Debug.Log($"[NeonSyndicate] Downloading {kvp.Key}...");
-                    byte[] bytes = client.GetByteArrayAsync(kvp.Value).GetAwaiter().GetResult();
+                    byte[] bytes = null;
+                    if (File.Exists(resPath) && new FileInfo(resPath).Length > 10240)
+                    {
+                        bytes = File.ReadAllBytes(resPath);
+                    }
+                    else
+                    {
+                        Debug.Log($"[NeonSyndicate] Downloading smooth 3D model {kvp.Key}...");
+                        bytes = client.GetByteArrayAsync(kvp.Value).GetAwaiter().GetResult();
+                        if (bytes != null && bytes.Length > 10240)
+                        {
+                            File.WriteAllBytes(resPath, bytes);
+                            Debug.Log($"[NeonSyndicate] Saved {kvp.Key} ({bytes.Length / 1024} KB) to Resources/Models.");
+                        }
+                    }
+
                     if (bytes != null && bytes.Length > 10240)
                     {
-                        File.WriteAllBytes(targetPath, bytes);
-                        Debug.Log($"[NeonSyndicate] Bundled {kvp.Key} ({bytes.Length / 1024} KB).");
+                        if (!File.Exists(streamPath) || new FileInfo(streamPath).Length < 10240)
+                        {
+                            File.WriteAllBytes(streamPath, bytes);
+                        }
+                        importedAssetPaths.Add(unityAssetPath);
                     }
                 }
                 catch (Exception ex)
                 {
-                    Debug.LogWarning($"[NeonSyndicate] Pre-bundle skipped for {kvp.Key}: {ex.Message}");
+                    Debug.LogWarning($"[NeonSyndicate] Download notice for {kvp.Key}: {ex.Message}");
                 }
+            }
+        }
+
+        // Force Unity glTFast Editor Importer to build native Prefabs + Meshes + URP Materials right now!
+        AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+
+        for (int i = 0; i < importedAssetPaths.Count; i++)
+        {
+            string assetPath = importedAssetPaths[i];
+            AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
+            GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(assetPath);
+            if (prefab != null)
+            {
+                int meshCount = prefab.GetComponentsInChildren<MeshFilter>(true).Length + prefab.GetComponentsInChildren<SkinnedMeshRenderer>(true).Length;
+                Debug.Log($"[NeonSyndicate] Native Prefab Ready: {assetPath} (Meshes/Skins: {meshCount})");
+            }
+            else
+            {
+                Debug.LogWarning($"[NeonSyndicate] {assetPath} did not import as native prefab; StreamingAssets fallback will handle it.");
             }
         }
     }
@@ -125,7 +163,6 @@ public class NeonCloudBuildSetup : IPreprocessBuildWithReport
         const string rendererPath = "Assets/Settings/NeonMobileForwardRenderer.asset";
         const string pipelinePath = "Assets/Settings/NeonMobileURP.asset";
 
-        // Recreate renderer cleanly via URP's own factory or populate PostProcessData + ReloadAllNullIn
         UniversalRendererData rendererData = AssetDatabase.LoadAssetAtPath<UniversalRendererData>(rendererPath);
         if (rendererData == null)
         {
@@ -133,7 +170,6 @@ public class NeonCloudBuildSetup : IPreprocessBuildWithReport
             AssetDatabase.CreateAsset(rendererData, rendererPath);
         }
 
-        // Populate URP internal shaders & PostProcessData so URP never outputs a black screen!
         ReloadUrpRendererResources(rendererData);
         rendererData.renderingMode = RenderingMode.Forward;
 
@@ -144,7 +180,6 @@ public class NeonCloudBuildSetup : IPreprocessBuildWithReport
             {
                 string ppPath = AssetDatabase.GUIDToAssetPath(ppGuids[0]);
                 rendererData.postProcessData = AssetDatabase.LoadAssetAtPath<PostProcessData>(ppPath);
-                Debug.Log($"[NeonSyndicate] Assigned PostProcessData: {ppPath}");
             }
         }
         EditorUtility.SetDirty(rendererData);
@@ -156,22 +191,19 @@ public class NeonCloudBuildSetup : IPreprocessBuildWithReport
             AssetDatabase.CreateAsset(urpAsset, pipelinePath);
         }
 
-        // Mobile Forward safe configuration:
-        // MSAA=1 (camera uses FXAA) + Depth/Opaque Texture OFF prevents Unity 6 multi-camera & Adreno/Mali black screen
         SerializedObject so = new SerializedObject(urpAsset);
         SetBoolProp(so, "m_SupportsHDR", true);
         SetIntProp(so, "m_MSAA", 1);
         SetFloatProp(so, "m_RenderScale", 1.0f);
         SetBoolProp(so, "m_RequireDepthTexture", false);
         SetBoolProp(so, "m_RequireOpaqueTexture", false);
-        SetFloatProp(so, "m_ShadowDistance", 65f);
+        SetFloatProp(so, "m_ShadowDistance", 85f);
         SetIntProp(so, "m_ShadowCascadeCount", 2);
         SetIntProp(so, "m_AdditionalLightsRenderingMode", 1);
         SetIntProp(so, "m_AdditionalLightsPerObjectLimit", 4);
         so.ApplyModifiedPropertiesWithoutUndo();
         EditorUtility.SetDirty(urpAsset);
 
-        // Assign URP pipeline to GraphicsSettings AND EVERY Quality Level so Android never boots on a null pipeline
 #if UNITY_6000_0_OR_NEWER
         GraphicsSettings.defaultRenderPipeline = urpAsset;
 #else
@@ -194,7 +226,6 @@ public class NeonCloudBuildSetup : IPreprocessBuildWithReport
     {
         try
         {
-            // Invoke Core RP's ResourceReloader.ReloadAllNullIn(rendererData, "Packages/com.unity.render-pipelines.universal")
             Type reloaderType = typeof(Volume).Assembly.GetType("UnityEngine.Rendering.ResourceReloader");
             if (reloaderType != null)
             {
@@ -202,7 +233,6 @@ public class NeonCloudBuildSetup : IPreprocessBuildWithReport
                 if (reloadMethod != null)
                 {
                     reloadMethod.Invoke(null, new object[] { rendererData, "Packages/com.unity.render-pipelines.universal" });
-                    Debug.Log("[NeonSyndicate] Reloaded URP UniversalRendererData shader resources.");
                 }
             }
         }
@@ -214,12 +244,10 @@ public class NeonCloudBuildSetup : IPreprocessBuildWithReport
 
     private static void EnsureShaderAnchorsAndAlwaysIncluded()
     {
-        // 1. Create physical .mat assets in Assets/Resources/NeonMaterials/ so runtime code clones real bundled shaders
         CreateMaterialAnchor("Assets/Resources/NeonMaterials/URP_Lit_Base.mat", "Universal Render Pipeline/Lit", "Standard");
         CreateMaterialAnchor("Assets/Resources/NeonMaterials/URP_Unlit_Base.mat", "Universal Render Pipeline/Unlit", "Unlit/Color");
         CreateMaterialAnchor("Assets/Resources/NeonMaterials/UI_Default_Base.mat", "UI/Default", "Sprites/Default");
 
-        // 2. Register shaders in GraphicsSettings -> Always Included Shaders so IL2CPP stripping cannot remove them
         UnityEngine.Object[] gfxAssets = AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/GraphicsSettings.asset");
         if (gfxAssets != null && gfxAssets.Length > 0)
         {
@@ -243,7 +271,6 @@ public class NeonCloudBuildSetup : IPreprocessBuildWithReport
                         alwaysIncluded.InsertArrayElementAtIndex(idx);
                         alwaysIncluded.GetArrayElementAtIndex(idx).objectReferenceValue = s;
                         existing.Add(s);
-                        Debug.Log($"[NeonSyndicate] Added AlwaysIncludedShader: {s.name}");
                     }
                 }
                 gfxSo.ApplyModifiedPropertiesWithoutUndo();
@@ -272,7 +299,7 @@ public class NeonCloudBuildSetup : IPreprocessBuildWithReport
     private static void ConfigureAndroidApkPlayerSettings()
     {
         PlayerSettings.companyName = "NeonSyndicateStudio";
-        PlayerSettings.productName = "Neon Syndicate";
+        PlayerSettings.productName = "Vice Coast Open World";
         PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android, "com.neonsyndicate.openworld");
         PlayerSettings.SetScriptingBackend(NamedBuildTarget.Android, ScriptingImplementation.IL2CPP);
         PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
@@ -285,7 +312,6 @@ public class NeonCloudBuildSetup : IPreprocessBuildWithReport
         PlayerSettings.colorSpace = ColorSpace.Linear;
         PlayerSettings.stripEngineCode = false;
 
-        // OpenGLES3 first, Vulkan second -> rock-solid compatibility across all Snapdragon/Adreno & Mali Android phones
         PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.Android, false);
         PlayerSettings.SetGraphicsAPIs(BuildTarget.Android, new[] { GraphicsDeviceType.OpenGLES3, GraphicsDeviceType.Vulkan });
 

@@ -17,9 +17,9 @@ public class WantedAndPoliceAI : MonoBehaviour
     [SerializeField] private Light sunMoonLight;
     [SerializeField] private Material wetAsphaltMaterial;
     [SerializeField] private Light[] cityNeonLights;
-    [SerializeField] private float startHour24 = 21.5f;
-    [SerializeField] private float realSecondsPerGameHour = 48f;
-    [SerializeField] private bool startWithRain = true;
+    [SerializeField] private float startHour24 = 14.5f;
+    [SerializeField] private float realSecondsPerGameHour = 240f;
+    [SerializeField] private bool startWithRain = false;
 
     private Transform[] _roadWaypoints;
     private Transform[] _sidewalkWaypoints;
@@ -448,37 +448,40 @@ public class WantedAndPoliceAI : MonoBehaviour
         _weatherSwitchTimer -= Time.deltaTime;
         if (_weatherSwitchTimer <= 0f)
         {
-            _isRaining = !_isRaining;
-            _weatherSwitchTimer = 150f;
-            GameEventBus.RaiseTimeOfDayChanged(_timeOfDay24, _isRaining);
+            _isRaining = false;
+            _weatherSwitchTimer = 300f;
         }
 
-        bool isNight = _timeOfDay24 < 6.2f || _timeOfDay24 > 18.8f;
+        bool isDay = _timeOfDay24 >= 6.0f && _timeOfDay24 <= 19.0f;
         if (sunMoonLight != null)
         {
-            float sunAngle = ((_timeOfDay24 / 24f) * 360f) - 90f;
-            sunMoonLight.transform.rotation = Quaternion.Euler(sunAngle, 145f, 0f);
-            sunMoonLight.intensity = isNight ? 0.95f : 1.35f;
-            sunMoonLight.color = isNight ? new Color(0.56f, 0.70f, 1.0f) : new Color(1f, 0.94f, 0.86f);
+            if (isDay)
+            {
+                // Sun smoothly arcs 18 -> 64 -> 18 degrees ABOVE horizon (never underground!)
+                float dayT = Mathf.InverseLerp(6.0f, 19.0f, _timeOfDay24);
+                float elevation = 18f + Mathf.Sin(dayT * Mathf.PI) * 46f;
+                float azimuth = Mathf.Lerp(75f, 255f, dayT);
+                sunMoonLight.transform.rotation = Quaternion.Euler(elevation, azimuth, 0f);
+                sunMoonLight.intensity = Mathf.Lerp(1.45f, 2.15f, Mathf.Sin(dayT * Mathf.PI));
+                sunMoonLight.color = Color.Lerp(new Color(1f, 0.82f, 0.62f), new Color(1f, 0.97f, 0.90f), Mathf.Sin(dayT * Mathf.PI));
+            }
+            else
+            {
+                // Crisp GTA moonlight always shining downward from 34 degrees above horizon
+                sunMoonLight.transform.rotation = Quaternion.Euler(34f, 145f, 0f);
+                sunMoonLight.intensity = 1.05f;
+                sunMoonLight.color = new Color(0.72f, 0.82f, 1f);
+            }
         }
 
         RenderSettings.fog = true;
         RenderSettings.fogMode = FogMode.ExponentialSquared;
-        RenderSettings.fogDensity = _isRaining ? 0.0042f : (isNight ? 0.0032f : 0.0016f);
-        RenderSettings.fogColor = isNight ? new Color(0.06f, 0.08f, 0.18f) : new Color(0.55f, 0.62f, 0.72f);
+        RenderSettings.fogDensity = isDay ? 0.0014f : 0.0024f;
+        RenderSettings.fogColor = isDay ? new Color(0.74f, 0.85f, 0.96f) : new Color(0.14f, 0.18f, 0.28f);
 
         if (wetAsphaltMaterial != null && wetAsphaltMaterial.HasProperty(SmoothnessId))
         {
-            float targetGloss = _isRaining ? 0.92f : 0.35f;
-            wetAsphaltMaterial.SetFloat(SmoothnessId, Mathf.MoveTowards(wetAsphaltMaterial.GetFloat(SmoothnessId), targetGloss, 0.2f * Time.deltaTime));
-        }
-
-        if (cityNeonLights != null)
-        {
-            for (int i = 0; i < cityNeonLights.Length; i++)
-            {
-                if (cityNeonLights[i] != null) cityNeonLights[i].enabled = isNight || _isRaining;
-            }
+            wetAsphaltMaterial.SetFloat(SmoothnessId, 0.34f);
         }
     }
 
@@ -518,6 +521,24 @@ public class WantedAndPoliceAI : MonoBehaviour
             if (heat >= StarHeatThresholds[s]) return s;
         }
         return 0;
+    }
+
+    public static float CurrentHour24 => _instance != null ? _instance._timeOfDay24 : 14.5f;
+
+    public static float GetNearestSafehouseDistanceMeters(Vector3 fromPos)
+    {
+        if (_instance == null || _instance._safehouseLocations == null || _instance._safehouseLocations.Length == 0)
+            return -1f;
+
+        float best = float.MaxValue;
+        for (int i = 0; i < _instance._safehouseLocations.Length; i++)
+        {
+            Transform sh = _instance._safehouseLocations[i];
+            if (sh == null) continue;
+            float d = Vector3.Distance(fromPos, sh.position);
+            if (d < best) best = d;
+        }
+        return best < float.MaxValue ? best : -1f;
     }
 
     public static void AwardPlayerCash(int delta, string reason)
