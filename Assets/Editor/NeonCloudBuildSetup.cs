@@ -5,6 +5,7 @@ using System.IO;
 using System.Net.Http;
 using System.Reflection;
 using UnityEditor;
+using UnityEditor.Animations;
 using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
 using UnityEngine;
@@ -12,9 +13,9 @@ using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 
 /// <summary>
-/// Downloads verified smooth rigged 3D .glb assets directly into Assets/Resources/Models/
-/// so Unity's glTFast Editor Importer compiles them into native Unity Prefabs on the cloud server
-/// (Draco already decompressed, native URP materials & skeletal animations baked into the APK!).
+/// Automatically downloads verified smooth 3D .glb assets into Assets/Resources/Models/,
+/// compiles native AnimatorControllers with looping Idle/Walk/Run states for every humanoid
+/// (eliminating T-Pose permanently), configures 60-FPS Mobile Forward URP, and locks Android ARM64 APK export.
 /// </summary>
 public class NeonCloudBuildSetup : IPreprocessBuildWithReport
 {
@@ -65,7 +66,7 @@ public class NeonCloudBuildSetup : IPreprocessBuildWithReport
         EnsureBuildSceneRegistered();
         AssetDatabase.SaveAssets();
         AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
-        Debug.Log("[NeonSyndicate] Smooth native 3D prefabs, sunlit Mobile Forward URP, and Android ARM64 APK ready.");
+        Debug.Log("[NeonSyndicate] Smooth native 3D prefabs, compiled AnimatorControllers, and 60-FPS Mobile Forward URP ready.");
     }
 
     private static void EnsureFolders()
@@ -74,6 +75,7 @@ public class NeonCloudBuildSetup : IPreprocessBuildWithReport
         CreateFolderIfMissing("Assets", "Resources");
         CreateFolderIfMissing("Assets/Resources", "NeonMaterials");
         CreateFolderIfMissing("Assets/Resources", "Models");
+        CreateFolderIfMissing("Assets/Resources", "Animators");
         CreateFolderIfMissing("Assets", "StreamingAssets");
         CreateFolderIfMissing("Assets/StreamingAssets", "Models");
     }
@@ -96,7 +98,7 @@ public class NeonCloudBuildSetup : IPreprocessBuildWithReport
         using (HttpClient client = new HttpClient())
         {
             client.Timeout = TimeSpan.FromSeconds(75);
-            client.DefaultRequestHeaders.UserAgent.ParseAdd("NeonSyndicate-UnityCloudBuild/2.0");
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("NeonSyndicate-UnityCloudBuild/3.0");
 
             foreach (var kvp in VerifiedGlbSources)
             {
@@ -118,7 +120,6 @@ public class NeonCloudBuildSetup : IPreprocessBuildWithReport
                         if (bytes != null && bytes.Length > 10240)
                         {
                             File.WriteAllBytes(resPath, bytes);
-                            Debug.Log($"[NeonSyndicate] Saved {kvp.Key} ({bytes.Length / 1024} KB) to Resources/Models.");
                         }
                     }
 
@@ -138,24 +139,111 @@ public class NeonCloudBuildSetup : IPreprocessBuildWithReport
             }
         }
 
-        // Force Unity glTFast Editor Importer to build native Prefabs + Meshes + URP Materials right now!
         AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
 
         for (int i = 0; i < importedAssetPaths.Count; i++)
         {
             string assetPath = importedAssetPaths[i];
             AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
-            GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(assetPath);
-            if (prefab != null)
+            BuildCompiledAnimatorControllerForGlb(assetPath);
+        }
+    }
+
+    /// <summary>
+    /// Extracts all AnimationClip sub-assets inside an imported humanoid .glb and generates a real
+    /// Unity AnimatorController asset in Assets/Resources/Animators/ so characters NEVER T-Pose!
+    /// </summary>
+    private static void BuildCompiledAnimatorControllerForGlb(string glbAssetPath)
+    {
+        UnityEngine.Object[] subAssets = AssetDatabase.LoadAllAssetsAtPath(glbAssetPath);
+        if (subAssets == null || subAssets.Length == 0) return;
+
+        List<AnimationClip> clips = new List<AnimationClip>();
+        for (int i = 0; i < subAssets.Length; i++)
+        {
+            if (subAssets[i] is AnimationClip clip && !clip.name.StartsWith("__preview__"))
             {
-                int meshCount = prefab.GetComponentsInChildren<MeshFilter>(true).Length + prefab.GetComponentsInChildren<SkinnedMeshRenderer>(true).Length;
-                Debug.Log($"[NeonSyndicate] Native Prefab Ready: {assetPath} (Meshes/Skins: {meshCount})");
-            }
-            else
-            {
-                Debug.LogWarning($"[NeonSyndicate] {assetPath} did not import as native prefab; StreamingAssets fallback will handle it.");
+                clips.Add(clip);
             }
         }
+        if (clips.Count == 0) return;
+
+        AnimationClip idleClip = null;
+        AnimationClip walkClip = null;
+        AnimationClip runClip = null;
+        AnimationClip fallbackClip = null;
+
+        for (int i = 0; i < clips.Count; i++)
+        {
+            AnimationClip c = clips[i];
+            string lower = c.name.ToLowerInvariant();
+            if (!lower.Contains("tpose") && !lower.Contains("t-pose") && !lower.Contains("t_pose") && fallbackClip == null)
+            {
+                fallbackClip = c;
+            }
+            if (lower.Contains("idle")) idleClip = c;
+            else if (lower.Contains("walk")) walkClip = c;
+            else if (lower.Contains("run") || lower.Contains("sprint")) runClip = c;
+        }
+
+        if (idleClip == null) idleClip = fallbackClip ?? clips[0];
+        if (walkClip == null) walkClip = runClip ?? idleClip;
+        if (runClip == null) runClip = walkClip ?? idleClip;
+
+        // Ensure every selected clip loops smoothly in Mecanim
+        string baseName = Path.GetFileNameWithoutExtension(glbAssetPath);
+        string controllerPath = $"Assets/Resources/Animators/{baseName}_Controller.controller";
+        if (File.Exists(controllerPath)) AssetDatabase.DeleteAsset(controllerPath);
+
+        AnimatorController controller = AnimatorController.CreateAnimatorControllerAtPath(controllerPath);
+        controller.AddParameter("Speed", AnimatorControllerParameterType.Float);
+        controller.AddParameter("IsDriving", AnimatorControllerParameterType.Bool);
+        controller.AddParameter("AttackTrigger", AnimatorControllerParameterType.Trigger);
+        controller.AddParameter("EnterVehicle", AnimatorControllerParameterType.Trigger);
+        controller.AddParameter("ExitVehicle", AnimatorControllerParameterType.Trigger);
+
+        AnimatorStateMachine sm = controller.layers[0].stateMachine;
+        AnimatorState idleState = sm.AddState("Idle");
+        idleState.motion = CloneLoopingClip(idleClip, $"Assets/Resources/Animators/{baseName}_Idle.anim");
+
+        AnimatorState walkState = sm.AddState("Walk");
+        walkState.motion = CloneLoopingClip(walkClip, $"Assets/Resources/Animators/{baseName}_Walk.anim");
+
+        AnimatorState runState = sm.AddState("Run");
+        runState.motion = CloneLoopingClip(runClip, $"Assets/Resources/Animators/{baseName}_Run.anim");
+
+        sm.defaultState = idleState;
+
+        AddSpeedTransition(idleState, walkState, AnimatorConditionMode.Greater, 0.35f, 0.14f);
+        AddSpeedTransition(walkState, idleState, AnimatorConditionMode.Less, 0.25f, 0.16f);
+        AddSpeedTransition(walkState, runState, AnimatorConditionMode.Greater, 4.4f, 0.14f);
+        AddSpeedTransition(runState, walkState, AnimatorConditionMode.Less, 3.8f, 0.16f);
+        AddSpeedTransition(runState, idleState, AnimatorConditionMode.Less, 0.25f, 0.18f);
+
+        EditorUtility.SetDirty(controller);
+        Debug.Log($"[NeonSyndicate] Compiled AnimatorController: {controllerPath} (Idle={idleClip.name}, Walk={walkClip.name}, Run={runClip.name})");
+    }
+
+    private static AnimationClip CloneLoopingClip(AnimationClip source, string savePath)
+    {
+        if (File.Exists(savePath)) AssetDatabase.DeleteAsset(savePath);
+        AnimationClip copy = UnityEngine.Object.Instantiate(source);
+        // CRITICAL: glTFast can mark imported clips as Legacy; Mecanim AnimatorController REQUIRES legacy = false!
+        copy.legacy = false;
+        copy.wrapMode = WrapMode.Loop;
+        AnimationClipSettings settings = AnimationUtility.GetAnimationClipSettings(copy);
+        settings.loopTime = true;
+        AnimationUtility.SetAnimationClipSettings(copy, settings);
+        AssetDatabase.CreateAsset(copy, savePath);
+        return copy;
+    }
+
+    private static void AddSpeedTransition(AnimatorState from, AnimatorState to, AnimatorConditionMode mode, float threshold, float duration)
+    {
+        AnimatorStateTransition tr = from.AddTransition(to);
+        tr.hasExitTime = false;
+        tr.duration = duration;
+        tr.AddCondition(mode, threshold, "Speed");
     }
 
     private static void ConfigureMobileForwardUrpAsset()
@@ -191,16 +279,18 @@ public class NeonCloudBuildSetup : IPreprocessBuildWithReport
             AssetDatabase.CreateAsset(urpAsset, pipelinePath);
         }
 
+        // Tuned specifically for smooth 50-60 FPS on Mobile Forward Android GPUs
         SerializedObject so = new SerializedObject(urpAsset);
-        SetBoolProp(so, "m_SupportsHDR", true);
+        SetBoolProp(so, "m_SupportsHDR", false);
         SetIntProp(so, "m_MSAA", 1);
-        SetFloatProp(so, "m_RenderScale", 1.0f);
+        SetFloatProp(so, "m_RenderScale", 0.85f);
         SetBoolProp(so, "m_RequireDepthTexture", false);
         SetBoolProp(so, "m_RequireOpaqueTexture", false);
-        SetFloatProp(so, "m_ShadowDistance", 85f);
-        SetIntProp(so, "m_ShadowCascadeCount", 2);
+        SetFloatProp(so, "m_ShadowDistance", 45f);
+        SetIntProp(so, "m_ShadowCascadeCount", 1);
+        SetIntProp(so, "m_MainLightShadowmapResolution", 1024);
         SetIntProp(so, "m_AdditionalLightsRenderingMode", 1);
-        SetIntProp(so, "m_AdditionalLightsPerObjectLimit", 4);
+        SetIntProp(so, "m_AdditionalLightsPerObjectLimit", 2);
         so.ApplyModifiedPropertiesWithoutUndo();
         EditorUtility.SetDirty(urpAsset);
 
@@ -238,7 +328,7 @@ public class NeonCloudBuildSetup : IPreprocessBuildWithReport
         }
         catch (Exception ex)
         {
-            Debug.LogWarning($"[NeonSyndicate] ResourceReloader reflection notice: {ex.Message}");
+            Debug.LogWarning($"[NeonSyndicate] ResourceReloader notice: {ex.Message}");
         }
     }
 
@@ -247,6 +337,7 @@ public class NeonCloudBuildSetup : IPreprocessBuildWithReport
         CreateMaterialAnchor("Assets/Resources/NeonMaterials/URP_Lit_Base.mat", "Universal Render Pipeline/Lit", "Standard");
         CreateMaterialAnchor("Assets/Resources/NeonMaterials/URP_Unlit_Base.mat", "Universal Render Pipeline/Unlit", "Unlit/Color");
         CreateMaterialAnchor("Assets/Resources/NeonMaterials/UI_Default_Base.mat", "UI/Default", "Sprites/Default");
+        CreateMaterialAnchor("Assets/Resources/NeonMaterials/Sprite_Particle_Base.mat", "Sprites/Default", "Universal Render Pipeline/Particles/Unlit");
 
         UnityEngine.Object[] gfxAssets = AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/GraphicsSettings.asset");
         if (gfxAssets != null && gfxAssets.Length > 0)

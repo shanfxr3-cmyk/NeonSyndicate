@@ -48,7 +48,7 @@ public class NeonGameBootstrap : MonoBehaviour
 
         UniversalAdditionalCameraData urpCamData = mainCamGo.AddComponent<UniversalAdditionalCameraData>();
         urpCamData.renderPostProcessing = true;
-        urpCamData.antialiasing = AntialiasingMode.FastApproximateAntialiasing;
+        urpCamData.antialiasing = AntialiasingMode.None;
 
         SafeStep("CoastalSkyDome", () =>
         {
@@ -165,7 +165,7 @@ public class NeonGameBootstrap : MonoBehaviour
                 new Color(0.14f, 0.36f, 0.52f),
                 new Color(0.88f, 0.72f, 0.22f)
             };
-            for (int i = 0; i < 10; i++)
+            for (int i = 0; i < 6; i++)
             {
                 var car = cityBuilder.SpawnVehicle($"TrafficSedan_{i}", Vector3.zero, Quaternion.identity,
                     trafficColors[i % trafficColors.Length], false, false, 120f, 7500f, "traffic_sedan.glb");
@@ -174,7 +174,7 @@ public class NeonGameBootstrap : MonoBehaviour
                 trafficPool.Add(car.transform);
             }
 
-            for (int i = 0; i < 12; i++)
+            for (int i = 0; i < 8; i++)
             {
                 pedPool.Add(cityBuilder.SpawnAmbientPedestrian($"Citizen_{i}", trafficColors[i % trafficColors.Length]));
             }
@@ -192,7 +192,7 @@ public class NeonGameBootstrap : MonoBehaviour
         RenderTexture minimapRT = null;
         SafeStep("MinimapCamera", () =>
         {
-            minimapRT = new RenderTexture(512, 512, 16, RenderTextureFormat.ARGB32);
+            minimapRT = new RenderTexture(256, 256, 16, RenderTextureFormat.ARGB32);
             minimapRT.filterMode = FilterMode.Bilinear;
             minimapRT.Create();
 

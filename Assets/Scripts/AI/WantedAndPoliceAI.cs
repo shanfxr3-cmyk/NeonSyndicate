@@ -47,8 +47,10 @@ public class WantedAndPoliceAI : MonoBehaviour
     private class TrafficUnit
     {
         public Transform Root;
+        public ArcadeSimVehicleController Controller;
         public int WaypointIndex;
         public float Speed;
+        public bool ReleasedByHijack;
     }
 
     private class PedestrianUnit
@@ -108,32 +110,50 @@ public class WantedAndPoliceAI : MonoBehaviour
         }
 
         _trafficPool.Clear();
-        if (_roadWaypoints != null && _roadWaypoints.Length > 1)
+        if (_roadWaypoints != null && _roadWaypoints.Length > 1 && trafficCars.Count > 0)
         {
             for (int i = 0; i < trafficCars.Count; i++)
             {
-                int wpIdx = i % _roadWaypoints.Length;
-                trafficCars[i].position = _roadWaypoints[wpIdx].position;
+                float progress = ((float)i / trafficCars.Count) * _roadWaypoints.Length;
+                int seg = Mathf.FloorToInt(progress) % _roadWaypoints.Length;
+                int nextSeg = (seg + 1) % _roadWaypoints.Length;
+                float frac = progress - Mathf.Floor(progress);
+
+                Vector3 startPos = Vector3.Lerp(_roadWaypoints[seg].position, _roadWaypoints[nextSeg].position, frac);
+                startPos.y = 0.04f;
+                Vector3 dir = Vector3.ProjectOnPlane(_roadWaypoints[nextSeg].position - _roadWaypoints[seg].position, Vector3.up).normalized;
+
+                trafficCars[i].position = startPos;
+                if (dir.sqrMagnitude > 0.01f) trafficCars[i].rotation = Quaternion.LookRotation(dir, Vector3.up);
+
                 _trafficPool.Add(new TrafficUnit
                 {
                     Root = trafficCars[i],
-                    WaypointIndex = (wpIdx + 1) % _roadWaypoints.Length,
+                    Controller = trafficCars[i].GetComponent<ArcadeSimVehicleController>(),
+                    WaypointIndex = nextSeg,
                     Speed = trafficCruiseSpeed
                 });
             }
         }
 
         _pedPool.Clear();
-        if (_sidewalkWaypoints != null && _sidewalkWaypoints.Length > 1)
+        if (_sidewalkWaypoints != null && _sidewalkWaypoints.Length > 1 && pedestrians.Count > 0)
         {
             for (int i = 0; i < pedestrians.Count; i++)
             {
-                int wpIdx = i % _sidewalkWaypoints.Length;
-                pedestrians[i].position = _sidewalkWaypoints[wpIdx].position;
+                float progress = ((float)i / pedestrians.Count) * _sidewalkWaypoints.Length;
+                int seg = Mathf.FloorToInt(progress) % _sidewalkWaypoints.Length;
+                int nextSeg = (seg + 1) % _sidewalkWaypoints.Length;
+                float frac = progress - Mathf.Floor(progress);
+
+                Vector3 startPos = Vector3.Lerp(_sidewalkWaypoints[seg].position, _sidewalkWaypoints[nextSeg].position, frac);
+                startPos.y = 0.0f;
+                pedestrians[i].position = startPos;
+
                 _pedPool.Add(new PedestrianUnit
                 {
                     Root = pedestrians[i],
-                    WaypointIndex = (wpIdx + 1) % _sidewalkWaypoints.Length
+                    WaypointIndex = nextSeg
                 });
             }
         }
@@ -315,7 +335,9 @@ public class WantedAndPoliceAI : MonoBehaviour
 
             Vector3 spawnPos = FindOptimalSpawnPosition(playerPos);
             Quaternion spawnRot = Quaternion.LookRotation(Vector3.ProjectOnPlane(playerPos - spawnPos, Vector3.up).normalized, Vector3.up);
+            spawnPos.y = 0.65f;
             unit.Vehicle.transform.SetPositionAndRotation(spawnPos, spawnRot);
+            unit.Vehicle.ResetPhysicsState();
             unit.Vehicle.RepairFull();
             unit.Vehicle.gameObject.SetActive(true);
             activeCount++;
@@ -378,7 +400,13 @@ public class WantedAndPoliceAI : MonoBehaviour
         for (int i = 0; i < _trafficPool.Count; i++)
         {
             TrafficUnit car = _trafficPool[i];
-            if (car.Root == null || !car.Root.gameObject.activeSelf) continue;
+            if (car.Root == null || !car.Root.gameObject.activeSelf || car.ReleasedByHijack) continue;
+
+            if (car.Controller != null && (car.Controller.IsOccupied || car.Controller.IsDestroyed))
+            {
+                car.ReleasedByHijack = true;
+                continue;
+            }
 
             Transform targetWp = _roadWaypoints[car.WaypointIndex];
             Vector3 toWp = targetWp.position - car.Root.position;
@@ -390,11 +418,15 @@ public class WantedAndPoliceAI : MonoBehaviour
                 continue;
             }
 
-            bool blocked = Physics.Raycast(car.Root.position + Vector3.up * 0.9f, car.Root.forward, 8.5f, (1 << 6) | (1 << 7));
+            Vector3 sensorStart = car.Root.position + car.Root.forward * 2.5f + Vector3.up * 0.9f;
+            bool blocked = Physics.Raycast(sensorStart, car.Root.forward, 8.5f, (1 << 6) | (1 << 7));
             car.Speed = Mathf.MoveTowards(car.Speed, blocked ? 0f : trafficCruiseSpeed, 14f * Time.deltaTime);
 
             car.Root.rotation = Quaternion.Slerp(car.Root.rotation, Quaternion.LookRotation(toWp.normalized, Vector3.up), 4.5f * Time.deltaTime);
-            car.Root.position += car.Root.forward * (car.Speed * Time.deltaTime);
+            Vector3 nextPos = car.Root.position + car.Root.forward * (car.Speed * Time.deltaTime);
+            nextPos.y = 0.04f;
+            car.Root.position = nextPos;
+            car.Controller?.SpinKinematicWheels(car.Speed, Time.deltaTime);
         }
     }
 
@@ -436,8 +468,17 @@ public class WantedAndPoliceAI : MonoBehaviour
 
             if (moveDir.sqrMagnitude > 0.01f)
             {
+                // Avoid walking straight into buildings
+                if (Physics.Raycast(ped.Root.position + Vector3.up * 0.9f, moveDir, 1.5f, losObstacleMask, QueryTriggerInteraction.Ignore))
+                {
+                    moveDir = Quaternion.Euler(0f, 90f, 0f) * moveDir;
+                }
                 ped.Root.rotation = Quaternion.Slerp(ped.Root.rotation, Quaternion.LookRotation(moveDir, Vector3.up), 6f * Time.deltaTime);
-                ped.Root.position += moveDir * (speed * Time.deltaTime);
+                Vector3 nextPos = ped.Root.position + moveDir * (speed * Time.deltaTime);
+                nextPos.x = Mathf.Clamp(nextPos.x, -160f, 160f);
+                nextPos.z = Mathf.Clamp(nextPos.z, -160f, 160f);
+                nextPos.y = 0f;
+                ped.Root.position = nextPos;
             }
         }
     }
@@ -524,6 +565,7 @@ public class WantedAndPoliceAI : MonoBehaviour
     }
 
     public static float CurrentHour24 => _instance != null ? _instance._timeOfDay24 : 14.5f;
+    public static bool IsPursuitActive => _instance != null && _instance._wantedStars > 0;
 
     public static float GetNearestSafehouseDistanceMeters(Vector3 fromPos)
     {

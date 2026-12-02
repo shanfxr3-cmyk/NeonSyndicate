@@ -191,8 +191,8 @@ public static class NeonHudSpriteFactory
                 float chev = 0f;
                 chev = Mathf.Max(chev, ChevronAlpha(p - new Vector2(0f, 92f), 0f, 15f));
                 chev = Mathf.Max(chev, ChevronAlpha(p - new Vector2(0f, -92f), Mathf.PI, 15f));
-                chev = Mathf.Max(chev, ChevronAlpha(p - new Vector2(92f, 0f), -Mathf.PI * 0.5f, 15f));
-                chev = Mathf.Max(chev, ChevronAlpha(p - new Vector2(-92f, 0f), Mathf.PI * 0.5f, 15f));
+                chev = Mathf.Max(chev, ChevronAlpha(p - new Vector2(92f, 0f), Mathf.PI * 0.5f, 15f));
+                chev = Mathf.Max(chev, ChevronAlpha(p - new Vector2(-92f, 0f), -Mathf.PI * 0.5f, 15f));
 
                 float a = Mathf.Clamp01(body + outerRim + innerRing + chev * 0.72f);
                 px[y * sz + x] = new Color(0.96f, 0.98f, 1f, a);
@@ -346,10 +346,10 @@ public static class NeonHudSpriteFactory
             }
 
             case "SteerLeft":
-                return ChevronAlpha(p * 64f, Mathf.PI * 0.5f, 34f);
+                return ChevronAlpha(p * 64f, -Mathf.PI * 0.5f, 34f);
 
             case "SteerRight":
-                return ChevronAlpha(p * 64f, -Mathf.PI * 0.5f, 34f);
+                return ChevronAlpha(p * 64f, Mathf.PI * 0.5f, 34f);
 
             case "Drift":
             {

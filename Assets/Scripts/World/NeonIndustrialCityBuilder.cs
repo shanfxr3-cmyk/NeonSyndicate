@@ -26,8 +26,8 @@ public class NeonIndustrialCityBuilder : MonoBehaviour
         GameObject ground = GameObject.CreatePrimitive(PrimitiveType.Cube);
         ground.name = "CityAsphaltRoadGrid";
         ground.transform.SetParent(cityRoot.transform, false);
-        ground.transform.position = new Vector3(0f, -0.5f, 0f);
-        ground.transform.localScale = new Vector3(380f, 1f, 380f);
+        ground.transform.position = new Vector3(0f, -10f, 0f);
+        ground.transform.localScale = new Vector3(380f, 20f, 380f);
         ground.layer = 8;
         ground.tag = "Ground";
         ground.GetComponent<Renderer>().sharedMaterial = WetAsphaltMaterial;
@@ -140,11 +140,19 @@ public class NeonIndustrialCityBuilder : MonoBehaviour
             }
         }
 
-        // Palm-lined Central Plaza Boulevard right around Player Spawn
-        for (int z = -20; z <= 20; z += 14)
+        // Palm-lined Central Plaza Boulevard sitting cleanly inside raised landscaped sidewalk planters
+        for (int z = -18; z <= 18; z += 18)
         {
-            SpawnPalmTree(cityRoot.transform, new Vector3(-14.5f, 0f, z), z * 11f, palmTrunkMesh, palmCanopyMesh, palmTrunkMat, palmLeafMat);
-            SpawnPalmTree(cityRoot.transform, new Vector3( 14.5f, 0f, z), z * 11f + 180f, palmTrunkMesh, palmCanopyMesh, palmTrunkMat, palmLeafMat);
+            for (int side = -1; side <= 1; side += 2)
+            {
+                Vector3 pPos = new Vector3(side * 15.5f, 0f, z);
+                GameObject planter = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                planter.transform.SetParent(cityRoot.transform, false);
+                planter.transform.position = pPos + new Vector3(0f, 0.14f, 0f);
+                planter.transform.localScale = new Vector3(2.4f, 0.14f, 2.4f);
+                planter.GetComponent<Renderer>().sharedMaterial = grassMat;
+                SpawnPalmTree(cityRoot.transform, pPos + new Vector3(0f, 0.22f, 0f), z * 11f + (side > 0 ? 180f : 0f), palmTrunkMesh, palmCanopyMesh, palmTrunkMat, palmLeafMat);
+            }
         }
 
         // 4. Modern Concrete Coastal Highway Overpass + Smooth Ramps
@@ -209,7 +217,9 @@ public class NeonIndustrialCityBuilder : MonoBehaviour
         crown.transform.SetParent(tree.transform, false);
         crown.transform.localPosition = new Vector3(1.33f, 8.15f, 0f);
         crown.AddComponent<MeshFilter>().sharedMesh = canopyMesh;
-        crown.AddComponent<MeshRenderer>().sharedMaterial = leafMat;
+        MeshRenderer crRend = crown.AddComponent<MeshRenderer>();
+        crRend.sharedMaterial = leafMat;
+        crRend.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
     }
 
     private void BuildOverpassAndRamps(Transform parent, Material concreteMat)
@@ -383,7 +393,7 @@ public class NeonIndustrialCityBuilder : MonoBehaviour
 
         GameObject seatAnchor = new GameObject("DriverSeatAnchor");
         seatAnchor.transform.SetParent(root.transform, false);
-        seatAnchor.transform.localPosition = new Vector3(-0.42f, 0.42f, -0.05f);
+        seatAnchor.transform.localPosition = new Vector3(-0.36f, 0.72f, -0.18f);
 
         GameObject exitLeft = new GameObject("ExitPoint_L");
         exitLeft.transform.SetParent(root.transform, false);
@@ -641,22 +651,43 @@ public class NeonIndustrialCityBuilder : MonoBehaviour
         go.transform.SetParent(parent, false);
         go.transform.localPosition = localPos;
         ParticleSystem ps = go.AddComponent<ParticleSystem>();
+
+        // CRITICAL: AddComponent immediately auto-plays ParticleSystem! Stop & clear immediately!
+        ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+
         var main = ps.main;
         main.playOnAwake = false;
         main.loop = !oneShot;
-        main.duration = oneShot ? 0.6f : 2f;
-        main.startLifetime = oneShot ? 0.5f : 1.1f;
-        main.startSpeed = oneShot ? 7f : 1.8f;
-        main.startSize = startSize;
+        main.duration = oneShot ? 0.55f : 1.6f;
+        main.startLifetime = oneShot ? 0.42f : 0.75f;
+        main.startSpeed = oneShot ? 5.5f : 1.4f;
+        main.startSize = Mathf.Min(startSize, 0.55f);
+        main.maxParticles = 28;
         main.startColor = color;
         main.simulationSpace = ParticleSystemSimulationSpace.World;
 
+        var shape = ps.shape;
+        shape.shapeType = ParticleSystemShapeType.Sphere;
+        shape.radius = 0.14f;
+
+        var colLife = ps.colorOverLifetime;
+        colLife.enabled = true;
+        Gradient g = new Gradient();
+        g.SetKeys(
+            new[] { new GradientColorKey(color, 0f), new GradientColorKey(color, 1f) },
+            new[] { new GradientAlphaKey(color.a, 0f), new GradientAlphaKey(0f, 1f) }
+        );
+        colLife.color = new ParticleSystem.MinMaxGradient(g);
+
         var em = ps.emission;
-        em.rateOverTime = oneShot ? 0f : rate;
-        if (oneShot) em.SetBursts(new[] { new ParticleSystem.Burst(0f, (short)Mathf.RoundToInt(rate)) });
+        em.enabled = false;
+        em.rateOverTime = oneShot ? 0f : Mathf.Min(rate, 22f);
+        if (oneShot) em.SetBursts(new[] { new ParticleSystem.Burst(0f, (short)Mathf.Min(Mathf.RoundToInt(rate), 18)) });
 
         var rend = go.GetComponent<ParticleSystemRenderer>();
-        rend.sharedMaterial = NeonSmoothMeshFactory.CreateUnlitEmissiveMaterial(color);
+        rend.sharedMaterial = NeonSmoothMeshFactory.CreateSoftParticleMaterial(Color.white);
+        rend.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        rend.receiveShadows = false;
         return ps;
     }
 }

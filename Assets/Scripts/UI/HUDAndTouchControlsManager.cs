@@ -94,6 +94,8 @@ public class HUDAndTouchControlsManager : MonoBehaviour
     private bool _steerLeftHeld;
     private bool _steerRightHeld;
     private Vector2 _lastLookTouchPos;
+    private int _activeLookPointerId = -999;
+    private int _activeJoystickPointerId = -999;
 
     // GTA 6 / Ocean Drive Modern Palette
     private static readonly Color FrostedDark = new Color(0.11f, 0.13f, 0.16f, 0.82f);
@@ -116,13 +118,26 @@ public class HUDAndTouchControlsManager : MonoBehaviour
 
         // 1. Touch Look Orbit Pad (right 56% of screen behind touch controls)
         GameObject lookPad = CreateStretchPanel("TouchLookPad", transform, new Vector2(0.44f, 0f), new Vector2(1f, 1f), new Color(0, 0, 0, 0));
-        BindEvent(lookPad, EventTriggerType.PointerDown, d => _lastLookTouchPos = ((PointerEventData)d).position);
+        BindEvent(lookPad, EventTriggerType.PointerDown, d =>
+        {
+            var ped = (PointerEventData)d;
+            if (_activeLookPointerId == -999)
+            {
+                _activeLookPointerId = ped.pointerId;
+                _lastLookTouchPos = ped.position;
+            }
+        });
         BindEvent(lookPad, EventTriggerType.Drag, d =>
         {
             var ped = (PointerEventData)d;
-            Vector2 delta = ped.position - _lastLookTouchPos;
+            if (ped.pointerId != _activeLookPointerId) return;
+            Vector2 delta = Vector2.ClampMagnitude(ped.position - _lastLookTouchPos, 85f);
             _lastLookTouchPos = ped.position;
             InputRouter.Instance?.AddTouchLookDelta(delta);
+        });
+        BindEvent(lookPad, EventTriggerType.PointerUp, d =>
+        {
+            if (((PointerEventData)d).pointerId == _activeLookPointerId) _activeLookPointerId = -999;
         });
 
         // 2. TOP-LEFT: Docked GTA 6 Radar + Rank Badge + Vitals Dock + Ocean Drive Clock Pill
@@ -225,14 +240,14 @@ public class HUDAndTouchControlsManager : MonoBehaviour
 
         _radarDistText = CreateLabel("0.4km", radarRoot.transform, new Vector2(0f, -70f), 14, EmeraldAccent, TextAnchor.MiddleCenter, new Vector2(84f, 20f));
 
-        // Interactive Mini Camera-Angle & Radar-Zoom Icon Buttons docked on lower radar corners (matches 1000003122.png!)
-        GameObject camBtn = CreateMiniIconButton("Btn_CamCycle", dockCard.transform, new Vector2(-94f, 68f), new Vector2(34f, 34f), "Camera", Color.white);
-        BindTap(camBtn, () => GameEventBus.RaiseCameraCycleRequested());
-
         MinimapRadarController radar = radarRoot.AddComponent<MinimapRadarController>();
         radar.ConfigureRuntimeRadar(minimapCam, player, mainCam, maskGo.GetComponent<RectTransform>(), blipsGo.GetComponent<RectTransform>(), compassGo.GetComponent<RectTransform>(), arrowGo.GetComponent<RectTransform>(), _circleSprite);
 
-        GameObject zoomBtn = CreateMiniIconButton("Btn_RadarZoom", dockCard.transform, new Vector2(94f, 68f), new Vector2(34f, 34f), "Expand", Color.white);
+        // Interactive Mini Camera-Angle & Radar-Zoom Buttons mounted ABOVE radarRoot on lower bezel corners!
+        GameObject camBtn = CreateMiniIconButton("Btn_CamCycle", radarRoot.transform, new Vector2(-94f, -94f), new Vector2(38f, 38f), "Camera", Color.white);
+        BindTap(camBtn, () => GameEventBus.RaiseCameraCycleRequested());
+
+        GameObject zoomBtn = CreateMiniIconButton("Btn_RadarZoom", radarRoot.transform, new Vector2(94f, -94f), new Vector2(38f, 38f), "Expand", Color.white);
         BindTap(zoomBtn, () => radar.ToggleZoomRange());
 
         // Location & Live Clock Pill directly under Vitals Dock ("OCEAN DRIVE | 2:30 PM")
@@ -352,13 +367,13 @@ public class HUDAndTouchControlsManager : MonoBehaviour
         _rpmArcFill.raycastTarget = false;
 
         // Flanking Left Engine Health Indicator & Right Amber NOS Gauge (just like 1000003122.png!)
-        GameObject engineCard = CreateCard("EngineStatusWing", speedo.transform, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(-38f, 32f), new Vector2(62f, 54f), FrostedDark);
+        GameObject engineCard = CreateCard("EngineStatusWing", speedo.transform, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(-42f, 30f), new Vector2(62f, 54f), FrostedDark);
         engineCard.GetComponent<Image>().raycastTarget = false;
         GameObject engIco = CreateAnchoredImg("EngIco", engineCard.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(28f, 28f), WarmAmber, NeonHudSpriteFactory.CreateVectorIcon("Nitro"));
         _engineStatusIcon = engIco.GetComponent<Image>();
         _engineStatusIcon.raycastTarget = false;
 
-        GameObject nosCard = CreateCard("NosWing", speedo.transform, new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(44f, 32f), new Vector2(74f, 54f), FrostedDark);
+        GameObject nosCard = CreateCard("NosWing", speedo.transform, new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(48f, 30f), new Vector2(74f, 54f), FrostedDark);
         nosCard.GetComponent<Image>().raycastTarget = false;
         _nosBarFill = CreateSleekBar(nosCard.transform, "NosFuelBar", new Vector2(0f, -14f), new Vector2(54f, 8f), WarmAmber);
         CreateLabel("NOS", nosCard.transform, new Vector2(0f, -12f), 13, WarmAmber, TextAnchor.MiddleCenter, new Vector2(56f, 20f));
@@ -659,15 +674,20 @@ public class HUDAndTouchControlsManager : MonoBehaviour
         }
     }
 
-    // Joystick Handlers
+    // Multi-Touch Safe Floating Joystick Handlers
     private void OnJoystickPointerDown(BaseEventData data)
     {
         var ped = (PointerEventData)data;
+        if (_joystickActive) return;
         if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(_leftJoystickZone, ped.position, GetEventCam(), out Vector2 localPt)) return;
 
-        // Convert centered local point to bottom-left anchoredPosition inside LeftJoystickZone
-        Vector2 anchored = localPt - _leftJoystickZone.rect.min;
-        _joystickOriginLocal = localPt;
+        Rect r = _leftJoystickZone.rect;
+        Vector2 anchored = localPt - r.min;
+        anchored.x = Mathf.Clamp(anchored.x, 112f, Mathf.Max(112f, r.width - 112f));
+        anchored.y = Mathf.Clamp(anchored.y, 112f, Mathf.Max(112f, r.height - 112f));
+
+        _activeJoystickPointerId = ped.pointerId;
+        _joystickOriginLocal = r.min + anchored;
         _joystickActive = true;
         _joystickBase.anchoredPosition = anchored;
         _joystickHandle.anchoredPosition = Vector2.zero;
@@ -675,8 +695,8 @@ public class HUDAndTouchControlsManager : MonoBehaviour
 
     private void OnJoystickDrag(BaseEventData data)
     {
-        if (!_joystickActive) return;
         var ped = (PointerEventData)data;
+        if (!_joystickActive || ped.pointerId != _activeJoystickPointerId) return;
         if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(_leftJoystickZone, ped.position, GetEventCam(), out Vector2 currentLocal)) return;
 
         Vector2 clamped = Vector2.ClampMagnitude(currentLocal - _joystickOriginLocal, _joystickMaxRadius);
@@ -689,6 +709,9 @@ public class HUDAndTouchControlsManager : MonoBehaviour
 
     private void OnJoystickPointerUp(BaseEventData data)
     {
+        var ped = (PointerEventData)data;
+        if (ped.pointerId != _activeJoystickPointerId) return;
+        _activeJoystickPointerId = -999;
         _joystickActive = false;
         _joystickBase.anchoredPosition = _joystickRestPos;
         _joystickHandle.anchoredPosition = Vector2.zero;
@@ -763,6 +786,7 @@ public class HUDAndTouchControlsManager : MonoBehaviour
         _steerLeftHeld = false;
         _steerRightHeld = false;
         _joystickActive = false;
+        _activeJoystickPointerId = -999;
         if (_joystickBase != null) _joystickBase.anchoredPosition = _joystickRestPos;
         if (_joystickHandle != null) _joystickHandle.anchoredPosition = Vector2.zero;
         InputRouter.Instance?.SetTouchMove(Vector2.zero, false);
@@ -932,7 +956,6 @@ public class HUDAndTouchControlsManager : MonoBehaviour
     {
         BindEvent(target, EventTriggerType.PointerDown, _ => cb?.Invoke(true));
         BindEvent(target, EventTriggerType.PointerUp, _ => cb?.Invoke(false));
-        BindEvent(target, EventTriggerType.PointerExit, _ => cb?.Invoke(false));
     }
 
     private void BindEvent(GameObject target, EventTriggerType type, System.Action<BaseEventData> action)

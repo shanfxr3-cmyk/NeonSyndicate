@@ -38,28 +38,28 @@ public class ArcadeSimVehicleController : MonoBehaviour
     [SerializeField] private Transform cameraFocusPoint;
     [SerializeField] private RaycastWheel[] wheels = new RaycastWheel[4];
 
-    [Header("Suspension & Chassis")]
-    [SerializeField] private Vector3 centerOfMassOffset = new Vector3(0f, -0.45f, 0.1f);
-    [SerializeField] private float restLength = 0.56f;
-    [SerializeField] private float wheelRadius = 0.37f;
-    [SerializeField] private float springStiffness = 34000f;
-    [SerializeField] private float damperStrength = 4300f;
-    [SerializeField] private float antiRollStiffness = 9500f;
-    [SerializeField] private LayerMask drivableMask = ~((1 << 6) | (1 << 7) | (1 << 9) | (1 << 10));
+    [Header("Suspension & Chassis (Anti-Flip Tuned)")]
+    [SerializeField] private Vector3 centerOfMassOffset = new Vector3(0f, -0.58f, 0.05f);
+    [SerializeField] private float restLength = 0.50f;
+    [SerializeField] private float wheelRadius = 0.35f;
+    [SerializeField] private float springStiffness = 28000f;
+    [SerializeField] private float damperStrength = 3600f;
+    [SerializeField] private float antiRollStiffness = 6500f;
+    [SerializeField] private LayerMask drivableMask = 1 << 8;
 
-    [Header("Drivetrain & Pacejka Tire Model")]
+    [Header("Drivetrain & Stable Pacejka Tire Model")]
     [SerializeField] private float maxDriveForce = 12800f;
     [SerializeField] private float maxBrakeForce = 15500f;
     [SerializeField] private float maxSpeedKmh = 240f;
-    [SerializeField] private float maxSteerAngleLowSpeed = 35f;
-    [SerializeField] private float maxSteerAngleHighSpeed = 12f;
-    [SerializeField] private float steerResponseSpeed = 9f;
-    [SerializeField] private float pacejkaB = 10f;
-    [SerializeField] private float pacejkaC = 1.65f;
-    [SerializeField] private float pacejkaE = 0.35f;
-    [SerializeField] private float baseTireFriction = 1.25f;
+    [SerializeField] private float maxSteerAngleLowSpeed = 30f;
+    [SerializeField] private float maxSteerAngleHighSpeed = 10f;
+    [SerializeField] private float steerResponseSpeed = 8.5f;
+    [SerializeField] private float pacejkaB = 7.5f;
+    [SerializeField] private float pacejkaC = 1.45f;
+    [SerializeField] private float pacejkaE = 0.25f;
+    [SerializeField] private float baseTireFriction = 1.15f;
     [SerializeField] private float handbrakeRearFriction = 0.36f;
-    [SerializeField] private float downforceFactor = 36f;
+    [SerializeField] private float downforceFactor = 42f;
 
     [Header("Lights & Police Equipment")]
     [SerializeField] private bool isPoliceVehicle;
@@ -71,13 +71,13 @@ public class ArcadeSimVehicleController : MonoBehaviour
 
     [Header("Damage & Destruction VFX")]
     [SerializeField] private float maxHealth = 100f;
-    [SerializeField] private float minImpactDamageSpeed = 6.5f;
+    [SerializeField] private float minImpactDamageSpeed = 7.5f;
     [SerializeField] private ParticleSystem hoodSmokeVfx;
     [SerializeField] private ParticleSystem engineFireVfx;
     [SerializeField] private ParticleSystem impactSparksVfx;
     [SerializeField] private ParticleSystem explosionVfx;
     [SerializeField] private float explosionRadius = 11f;
-    [SerializeField] private float explosionForce = 950f;
+    [SerializeField] private float explosionForce = 750f;
 
     public Transform DriverSeatAnchor => driverSeatAnchor != null ? driverSeatAnchor : transform;
     public Transform LeftHandIKTarget => leftHandIKTarget;
@@ -105,7 +105,9 @@ public class ArcadeSimVehicleController : MonoBehaviour
     private float _driftAccumulator;
     private float _nearMissCooldown;
     private bool _isAIControlled;
-    private bool _isNightOrRain = true;
+    private bool _isNightOrRain;
+    private Quaternion _steeringWheelBaseRot = Quaternion.identity;
+    private readonly Collider[] _overlapBuffer = new Collider[12];
     private MaterialPropertyBlock _tailMpb;
     private static readonly int EmissionColorId = Shader.PropertyToID("_EmissionColor");
 
@@ -113,6 +115,7 @@ public class ArcadeSimVehicleController : MonoBehaviour
     {
         _rb = GetComponent<Rigidbody>();
         _rb.centerOfMass = centerOfMassOffset;
+        _rb.maxAngularVelocity = 3.2f;
         _rb.interpolation = RigidbodyInterpolation.Interpolate;
         _rb.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
         _health = maxHealth;
@@ -162,22 +165,34 @@ public class ArcadeSimVehicleController : MonoBehaviour
         impactSparksVfx = sparks;
         explosionVfx = explosion;
 
+        SetVfxEmitting(hoodSmokeVfx, false);
+        SetVfxEmitting(engineFireVfx, false);
+        SetVfxEmitting(impactSparksVfx, false);
+        SetVfxEmitting(explosionVfx, false);
+
         for (int i = 0; i < wheels.Length; i++)
         {
-            if (wheels[i] != null) wheels[i].currentLength = restLength;
+            if (wheels[i] != null)
+            {
+                wheels[i].currentLength = restLength;
+                SetVfxEmitting(wheels[i].driftSmoke, false);
+            }
         }
     }
 
-    /// <summary>
-    /// Automatically binds separate wheel, door, and steering wheel sub-meshes when a real .glb vehicle is mounted.
-    /// </summary>
+    public void SetNitroFlameVfx(ParticleSystem flameVfx)
+    {
+        _nitroFlameVfx = flameVfx;
+        SetVfxEmitting(_nitroFlameVfx, false);
+    }
+
     public void AutoBindLoadedGlbParts(Transform glbRoot, Color paintColor)
     {
         if (glbRoot == null || wheels == null) return;
 
         Material bodyPaintMat = NeonSmoothMeshFactory.CreatePbrMaterial(paintColor, 0.78f, 0.94f);
         Material rimMat = NeonSmoothMeshFactory.CreatePbrMaterial(new Color(0.84f, 0.87f, 0.92f), 0.92f, 0.88f);
-        Material glassMat = NeonSmoothMeshFactory.CreatePbrMaterial(new Color(0.05f, 0.08f, 0.14f, 0.72f), 0.25f, 0.96f);
+        Material glassMat = NeonSmoothMeshFactory.CreatePbrMaterial(new Color(0.08f, 0.12f, 0.18f, 0.72f), 0.25f, 0.96f);
 
         foreach (Transform node in glbRoot.GetComponentsInChildren<Transform>(true))
         {
@@ -186,6 +201,7 @@ public class ArcadeSimVehicleController : MonoBehaviour
             if (n.Contains("steering"))
             {
                 steeringWheelMesh = node;
+                _steeringWheelBaseRot = node.localRotation;
             }
             else if (n.Contains("wheel"))
             {
@@ -211,23 +227,12 @@ public class ArcadeSimVehicleController : MonoBehaviour
             Renderer rend = node.GetComponent<Renderer>();
             if (rend != null)
             {
-                if (n == "body" || n.Contains("chassis") || n.Contains("paint"))
-                {
-                    rend.sharedMaterial = bodyPaintMat;
-                }
-                else if (n.StartsWith("rim_") || n.Contains("alloy"))
-                {
-                    rend.sharedMaterial = rimMat;
-                }
-                else if (n == "glass" || n.Contains("windshield") || n.Contains("window"))
-                {
-                    rend.sharedMaterial = glassMat;
-                }
+                if (n == "body" || n.Contains("chassis") || n.Contains("paint")) rend.sharedMaterial = bodyPaintMat;
+                else if (n.StartsWith("rim_") || n.Contains("alloy")) rend.sharedMaterial = rimMat;
+                else if (n == "glass" || n.Contains("windshield") || n.Contains("window")) rend.sharedMaterial = glassMat;
             }
         }
     }
-
-    public void SetNitroFlameVfx(ParticleSystem flameVfx) => _nitroFlameVfx = flameVfx;
 
     private void OnEnable()
     {
@@ -243,6 +248,8 @@ public class ArcadeSimVehicleController : MonoBehaviour
 
     private void Update()
     {
+        if (_rb.isKinematic) return;
+
         if (IsOccupied && !_isAIControlled && InputRouter.Instance != null)
         {
             _steerInput = InputRouter.Instance.SteerInput;
@@ -260,8 +267,9 @@ public class ArcadeSimVehicleController : MonoBehaviour
         {
             _steerInput = 0f;
             _throttleInput = 0f;
-            _brakeInput = 0.65f;
+            _brakeInput = 0.7f;
             _handbrakeHeld = true;
+            _nitroHeld = false;
         }
 
         UpdateLightsAndSiren();
@@ -270,11 +278,25 @@ public class ArcadeSimVehicleController : MonoBehaviour
 
     private void FixedUpdate()
     {
+        // Skip physics simulation completely on kinematic ambient traffic cars (huge mobile CPU win!)
+        if (_rb.isKinematic) return;
+
+        // Hard Floor Recovery Guard: IMPOSSIBLE to fall beneath the road
+        if (transform.position.y < -1.0f)
+        {
+            transform.position = new Vector3(transform.position.x, 0.55f, transform.position.z);
+            transform.rotation = Quaternion.Euler(0f, transform.eulerAngles.y, 0f);
+            SetLinearVelocity(Vector3.zero);
+            _rb.angularVelocity = Vector3.zero;
+            return;
+        }
+
         Vector3 vel = GetLinearVelocity();
         SpeedMs = vel.magnitude;
 
         if (IsDestroyed)
         {
+            SetVfxEmitting(_nitroFlameVfx, false);
             ApplyRollingDrag();
             return;
         }
@@ -300,23 +322,28 @@ public class ArcadeSimVehicleController : MonoBehaviour
 
         ApplyAntiRollBar(0, 1);
         ApplyAntiRollBar(2, 3);
+        ApplyChassisUprightStabilizer(groundedCount);
 
         if (groundedCount > 0)
         {
             _rb.AddForce(-transform.up * (downforceFactor * SpeedMs), ForceMode.Force);
 
-            bool boosting = IsOccupied && !_isAIControlled && _nitroHeld && _nitroFuel > 0.04f && SpeedKmh < maxSpeedKmh * 1.28f;
+            bool boosting = IsOccupied && !_isAIControlled && _nitroHeld && _nitroFuel > 0.04f && SpeedKmh < maxSpeedKmh * 1.25f;
             if (boosting)
             {
                 _nitroFuel = Mathf.Max(0f, _nitroFuel - 0.34f * Time.fixedDeltaTime);
-                _rb.AddForce(transform.forward * (maxDriveForce * 0.92f), ForceMode.Force);
-                if (_nitroFlameVfx != null && !_nitroFlameVfx.isPlaying) _nitroFlameVfx.Play();
+                _rb.AddForce(transform.forward * (maxDriveForce * 0.85f), ForceMode.Force);
+                SetVfxEmitting(_nitroFlameVfx, true);
             }
             else
             {
                 _nitroFuel = Mathf.Min(1f, _nitroFuel + 0.14f * Time.fixedDeltaTime);
-                if (_nitroFlameVfx != null && _nitroFlameVfx.isPlaying) _nitroFlameVfx.Stop();
+                SetVfxEmitting(_nitroFlameVfx, false);
             }
+        }
+        else
+        {
+            SetVfxEmitting(_nitroFlameVfx, false);
         }
 
         if (IsOccupied && !_isAIControlled)
@@ -334,17 +361,21 @@ public class ArcadeSimVehicleController : MonoBehaviour
         Vector3 wheelFwd = steerRot * transform.forward;
         Vector3 wheelRight = steerRot * transform.right;
 
-        float rayLen = restLength + wheelRadius;
-        if (Physics.Raycast(w.mountPoint.position, -transform.up, out RaycastHit hit, rayLen, drivableMask, QueryTriggerInteraction.Ignore))
+        const float rayHeadroom = 0.45f;
+        Vector3 rayOrigin = w.mountPoint.position + transform.up * rayHeadroom;
+        float rayLen = rayHeadroom + restLength + wheelRadius;
+        if (Physics.Raycast(rayOrigin, -transform.up, out RaycastHit hit, rayLen, drivableMask, QueryTriggerInteraction.Ignore))
         {
             w.isGrounded = true;
-            w.currentLength = Mathf.Clamp(hit.distance - wheelRadius, 0.05f, restLength);
+            w.currentLength = Mathf.Clamp((hit.distance - rayHeadroom) - wheelRadius, 0.06f, restLength);
 
             float compression = restLength - w.currentLength;
-            float compressionVel = (compression - w.prevCompression) / Time.fixedDeltaTime;
+            float compressionVel = Mathf.Clamp((compression - w.prevCompression) / Time.fixedDeltaTime, -4f, 4f);
             w.prevCompression = compression;
 
-            float normalForce = Mathf.Max(0f, (compression * springStiffness) + (compressionVel * damperStrength));
+            // Strictly clamped suspension load eliminates damper explosion & tunneling!
+            float maxWheelLoad = _rb.mass * 9.81f * 0.68f;
+            float normalForce = Mathf.Clamp((compression * springStiffness) + (compressionVel * damperStrength), 0f, maxWheelLoad);
             Vector3 suspensionForce = transform.up * normalForce;
 
             Vector3 pointVel = _rb.GetPointVelocity(hit.point);
@@ -352,16 +383,21 @@ public class ArcadeSimVehicleController : MonoBehaviour
             float lateralVel = Vector3.Dot(pointVel, wheelRight);
 
             float frictionCoeff = (w.isRear && _handbrakeHeld) ? handbrakeRearFriction : baseTireFriction;
-            if (_isNightOrRain) frictionCoeff *= 0.88f;
+            if (_isNightOrRain) frictionCoeff *= 0.90f;
 
-            float slipAngle = Mathf.Atan2(-lateralVel, Mathf.Abs(forwardVel) + 0.75f);
+            float slipAngle = Mathf.Atan2(-lateralVel, Mathf.Abs(forwardVel) + 1.4f);
             float pacejkaLat = EvaluatePacejka(slipAngle, pacejkaB, pacejkaC, pacejkaE);
-            Vector3 lateralForce = wheelRight * (pacejkaLat * frictionCoeff * normalForce);
+            float desiredLatForce = pacejkaLat * frictionCoeff * normalForce;
+
+            // Velocity-safe clamp: never apply more lateral impulse in 1 frame than needed to cancel sideways slip!
+            float maxSafeLatForce = (Mathf.Abs(lateralVel) * (_rb.mass * 0.22f)) / Time.fixedDeltaTime;
+            float clampedLatForce = Mathf.Sign(desiredLatForce) * Mathf.Min(Mathf.Abs(desiredLatForce), maxSafeLatForce);
+            Vector3 lateralForce = wheelRight * clampedLatForce;
 
             float longForceMag = 0f;
             if (w.isDriven && _throttleInput > 0.01f && SpeedKmh < maxSpeedKmh)
             {
-                float torqueCurve = 1f - (speedRatio * 0.52f);
+                float torqueCurve = 1f - (speedRatio * 0.50f);
                 longForceMag += _throttleInput * (maxDriveForce * 0.5f) * torqueCurve;
             }
 
@@ -373,22 +409,25 @@ public class ArcadeSimVehicleController : MonoBehaviour
 
             if (w.isRear && _handbrakeHeld)
             {
-                longForceMag -= Mathf.Sign(forwardVel) * Mathf.Min(Mathf.Abs(forwardVel) * 1800f, maxBrakeForce * 0.35f);
+                longForceMag -= Mathf.Sign(forwardVel) * Mathf.Min(Mathf.Abs(forwardVel) * 1400f, maxBrakeForce * 0.32f);
             }
 
             longForceMag -= forwardVel * 45f;
-            float maxLongGrip = normalForce * frictionCoeff * 1.15f;
+            float maxLongGrip = normalForce * frictionCoeff * 1.1f;
             longForceMag = Mathf.Clamp(longForceMag, -maxLongGrip, maxLongGrip);
 
-            _rb.AddForceAtPosition(suspensionForce + lateralForce + (wheelFwd * longForceMag), hit.point, ForceMode.Force);
+            // Apply suspension at wheel mount, and tire traction slightly raised to prevent roll-over flipping!
+            Vector3 tractionPoint = hit.point + transform.up * 0.30f;
+            _rb.AddForceAtPosition(suspensionForce, w.mountPoint.position, ForceMode.Force);
+            _rb.AddForceAtPosition(lateralForce + (wheelFwd * longForceMag), tractionPoint, ForceMode.Force);
 
             float latSlipNorm = Mathf.Clamp01(Mathf.Abs(lateralVel) / 11f);
-            bool wheelLock = w.isRear && _handbrakeHeld && SpeedMs > 4f;
+            bool wheelLock = w.isRear && _handbrakeHeld && SpeedMs > 6f;
             w.slipRatio = wheelLock ? Mathf.Max(latSlipNorm, 0.85f) : latSlipNorm;
             outSlip = w.slipRatio;
 
             if (!wheelLock) w.spinAngle += ((forwardVel / wheelRadius) * Mathf.Rad2Deg) * Time.fixedDeltaTime;
-            UpdateWheelFX(w, hit.point + hit.normal * 0.025f, w.slipRatio > 0.35f && SpeedMs > 5f);
+            UpdateWheelFX(w, hit.point + hit.normal * 0.025f, w.slipRatio > 0.42f && SpeedMs > 7f);
         }
         else
         {
@@ -400,6 +439,28 @@ public class ArcadeSimVehicleController : MonoBehaviour
         }
 
         UpdateWheelTransforms(w);
+    }
+
+    private void ApplyChassisUprightStabilizer(int groundedCount)
+    {
+        // Pure PhysX-safe PD anti-roll & pitch stabilizer (zero MoveRotation fighting!)
+        Vector3 tiltAxis = Vector3.Cross(transform.up, Vector3.up);
+        float uprightStrength = groundedCount > 0 ? 6800f : 3200f;
+        _rb.AddTorque(tiltAxis * uprightStrength, ForceMode.Force);
+
+        // Damp local pitch & roll angular velocity while preserving snappy yaw turning
+        Vector3 localAv = transform.InverseTransformDirection(_rb.angularVelocity);
+        localAv.x *= 0.86f;
+        localAv.z *= 0.80f;
+        _rb.angularVelocity = transform.TransformDirection(localAv);
+    }
+
+    private static float NormalizeAngle(float deg)
+    {
+        deg %= 360f;
+        if (deg > 180f) deg -= 360f;
+        if (deg < -180f) deg += 360f;
+        return deg;
     }
 
     private float EvaluatePacejka(float slip, float b, float c, float e)
@@ -417,7 +478,7 @@ public class ArcadeSimVehicleController : MonoBehaviour
 
         float travelL = left.isGrounded ? (restLength - left.currentLength) / restLength : 0f;
         float travelR = right.isGrounded ? (restLength - right.currentLength) / restLength : 0f;
-        float antiRollForce = (travelL - travelR) * antiRollStiffness;
+        float antiRollForce = Mathf.Clamp((travelL - travelR) * antiRollStiffness, -4500f, 4500f);
 
         if (left.isGrounded) _rb.AddForceAtPosition(-transform.up * antiRollForce, left.mountPoint.position);
         if (right.isGrounded) _rb.AddForceAtPosition(transform.up * antiRollForce, right.mountPoint.position);
@@ -431,9 +492,8 @@ public class ArcadeSimVehicleController : MonoBehaviour
         {
             if (w.isGlbBoundWheel)
             {
-                float compressionDelta = Mathf.Clamp(restLength - w.currentLength, -0.14f, 0.22f);
+                float compressionDelta = Mathf.Clamp(restLength - w.currentLength, -0.08f, 0.14f);
                 w.wheelMesh.localPosition = w.glbBaseLocalPos + new Vector3(0f, compressionDelta, 0f);
-                // GLB parent is rotated 180 on Y, so spin around local X is negated for forward rolling
                 w.wheelMesh.localRotation = steerLocal * Quaternion.Euler(-w.spinAngle, 0f, 0f);
             }
             else
@@ -458,17 +518,28 @@ public class ArcadeSimVehicleController : MonoBehaviour
             w.skidTrail.emitting = emitting;
             if (emitting) w.skidTrail.transform.position = contactPos;
         }
-        if (w.driftSmoke != null)
+        SetVfxEmitting(w.driftSmoke, emitting);
+    }
+
+    private void SetVfxEmitting(ParticleSystem ps, bool active)
+    {
+        if (ps == null) return;
+        var em = ps.emission;
+        em.enabled = active;
+        if (active)
         {
-            var emission = w.driftSmoke.emission;
-            emission.enabled = emitting;
-            if (emitting && !w.driftSmoke.isPlaying) w.driftSmoke.Play();
+            if (!ps.isPlaying) ps.Play();
+        }
+        else if (ps.isPlaying)
+        {
+            ps.Stop(true, ParticleSystemStopBehavior.StopEmitting);
         }
     }
 
     private void UpdateLightsAndSiren()
     {
-        bool headOn = (IsOccupied || _isAIControlled) && !IsDestroyed;
+        // Only burn per-pixel headlight spotlights at night or in rain (saves mobile GPU in daytime!)
+        bool headOn = (IsOccupied || _isAIControlled) && !IsDestroyed && _isNightOrRain;
         if (headlights != null)
         {
             for (int i = 0; i < headlights.Length; i++)
@@ -488,7 +559,7 @@ public class ArcadeSimVehicleController : MonoBehaviour
         if (taillightRenderer != null)
         {
             taillightRenderer.GetPropertyBlock(_tailMpb);
-            _tailMpb.SetColor(EmissionColorId, braking ? Color.red * 5.5f : Color.red * 1.4f);
+            _tailMpb.SetColor(EmissionColorId, braking ? Color.red * 4.5f : Color.red * 1.1f);
             taillightRenderer.SetPropertyBlock(_tailMpb);
         }
 
@@ -513,7 +584,23 @@ public class ArcadeSimVehicleController : MonoBehaviour
     {
         if (steeringWheelMesh == null) return;
         float wheelTurnZ = -(_smoothedSteer / maxSteerAngleLowSpeed) * 145f;
-        steeringWheelMesh.localRotation = Quaternion.Euler(0f, 0f, wheelTurnZ);
+        steeringWheelMesh.localRotation = _steeringWheelBaseRot * Quaternion.Euler(0f, 0f, wheelTurnZ);
+    }
+
+    public void SpinKinematicWheels(float speedMs, float deltaTime)
+    {
+        if (wheels == null || speedMs <= 0.05f) return;
+        float deltaDeg = ((speedMs / wheelRadius) * Mathf.Rad2Deg) * deltaTime;
+        for (int i = 0; i < wheels.Length; i++)
+        {
+            RaycastWheel w = wheels[i];
+            if (w == null || w.wheelMesh == null) continue;
+            w.spinAngle += deltaDeg;
+            if (w.isGlbBoundWheel)
+                w.wheelMesh.localRotation = Quaternion.Euler(-w.spinAngle, 0f, 0f);
+            else
+                w.wheelMesh.localRotation = Quaternion.Euler(w.spinAngle, 0f, 0f);
+        }
     }
 
     private void EvaluateDriftAndNearMissRewards(float maxSlip)
@@ -538,10 +625,10 @@ public class ArcadeSimVehicleController : MonoBehaviour
         }
         else if (SpeedKmh > 105f)
         {
-            Collider[] hits = Physics.OverlapSphere(transform.position, 4.2f, 1 << 7);
-            for (int i = 0; i < hits.Length; i++)
+            int hitCount = Physics.OverlapSphereNonAlloc(transform.position, 4.2f, _overlapBuffer, 1 << 7);
+            for (int i = 0; i < hitCount; i++)
             {
-                if (hits[i].transform.root == transform) continue;
+                if (_overlapBuffer[i].transform.root == transform) continue;
                 _nearMissCooldown = 3.0f;
                 WantedAndPoliceAI.AwardPlayerCash(250, "Near Miss");
                 break;
@@ -577,16 +664,17 @@ public class ArcadeSimVehicleController : MonoBehaviour
 
     private void OnCollisionEnter(Collision collision)
     {
+        if (_rb.isKinematic) return;
         float impactSpeed = collision.relativeVelocity.magnitude;
         if (impactSpeed < minImpactDamageSpeed) return;
 
         Vector3 hitPoint = collision.contactCount > 0 ? collision.GetContact(0).point : transform.position;
-        ApplyDamage((impactSpeed - minImpactDamageSpeed) * 2.1f, hitPoint);
+        ApplyDamage((impactSpeed - minImpactDamageSpeed) * 1.8f, hitPoint);
 
         float intensity = Mathf.Clamp01(impactSpeed / 32f);
         if (IsOccupied)
         {
-            GameEventBus.RaiseCameraTrauma(intensity * 0.85f);
+            GameEventBus.RaiseCameraTrauma(intensity * 0.75f);
             GameEventBus.RaiseImpactAudio(intensity, false);
 
             if (collision.collider.CompareTag("Police"))
@@ -613,12 +701,14 @@ public class ArcadeSimVehicleController : MonoBehaviour
         if (impactSparksVfx != null)
         {
             impactSparksVfx.transform.position = hitPoint;
+            var em = impactSparksVfx.emission;
+            em.enabled = true;
             impactSparksVfx.Play();
         }
 
         float hpRatio = _health / maxHealth;
-        if (hpRatio <= 0.5f && hoodSmokeVfx != null && !hoodSmokeVfx.isPlaying) hoodSmokeVfx.Play();
-        if (hpRatio <= 0.2f && engineFireVfx != null && !engineFireVfx.isPlaying) engineFireVfx.Play();
+        if (hpRatio <= 0.5f) SetVfxEmitting(hoodSmokeVfx, true);
+        if (hpRatio <= 0.2f) SetVfxEmitting(engineFireVfx, true);
         if (_health <= 0f) DetonateVehicle();
     }
 
@@ -626,20 +716,26 @@ public class ArcadeSimVehicleController : MonoBehaviour
     {
         IsDestroyed = true;
         SirenActive = false;
+        SetVfxEmitting(_nitroFlameVfx, false);
 
-        if (explosionVfx != null) explosionVfx.Play();
+        if (explosionVfx != null)
+        {
+            var em = explosionVfx.emission;
+            em.enabled = true;
+            explosionVfx.Play();
+        }
         GameEventBus.RaiseImpactAudio(1f, true);
         GameEventBus.RaiseCameraTrauma(1f);
 
-        _rb.AddForce(Vector3.up * explosionForce * 1.4f, ForceMode.Impulse);
-        _rb.AddTorque(UnityEngine.Random.insideUnitSphere * explosionForce, ForceMode.Impulse);
+        _rb.AddForce(Vector3.up * explosionForce, ForceMode.Impulse);
 
-        Collider[] victims = Physics.OverlapSphere(transform.position, explosionRadius);
-        for (int i = 0; i < victims.Length; i++)
+        int victimCount = Physics.OverlapSphereNonAlloc(transform.position, explosionRadius, _overlapBuffer);
+        for (int i = 0; i < victimCount; i++)
         {
-            if (victims[i].attachedRigidbody != null && victims[i].attachedRigidbody != _rb)
+            Rigidbody vrb = _overlapBuffer[i].attachedRigidbody;
+            if (vrb != null && vrb != _rb && !vrb.isKinematic)
             {
-                victims[i].attachedRigidbody.AddExplosionForce(explosionForce * 6f, transform.position, explosionRadius, 1.5f);
+                vrb.AddExplosionForce(explosionForce * 4f, transform.position, explosionRadius, 1.2f);
             }
         }
     }
@@ -648,20 +744,35 @@ public class ArcadeSimVehicleController : MonoBehaviour
     {
         IsDestroyed = false;
         _health = maxHealth;
-        if (hoodSmokeVfx != null) hoodSmokeVfx.Stop();
-        if (engineFireVfx != null) engineFireVfx.Stop();
+        SetVfxEmitting(hoodSmokeVfx, false);
+        SetVfxEmitting(engineFireVfx, false);
+        SetVfxEmitting(_nitroFlameVfx, false);
     }
 
     public void SetPlayerOccupied(bool occupied)
     {
         IsOccupied = occupied;
         _isAIControlled = false;
+        if (occupied && _rb != null && _rb.isKinematic)
+        {
+            _rb.isKinematic = false;
+        }
         if (!occupied)
         {
             _steerInput = 0f;
             _throttleInput = 0f;
             _brakeInput = 0.75f;
+            _nitroHeld = false;
+            SetVfxEmitting(_nitroFlameVfx, false);
         }
+    }
+
+    public void ResetPhysicsState()
+    {
+        if (_rb == null) return;
+        _rb.isKinematic = false;
+        SetLinearVelocity(Vector3.zero);
+        _rb.angularVelocity = Vector3.zero;
     }
 
     public void SetAIControl(float steer, float throttle, float brake, bool handbrake, bool siren)
@@ -683,11 +794,24 @@ public class ArcadeSimVehicleController : MonoBehaviour
 
     public Vector3 GetSafeExitPosition()
     {
-        if (exitPointLeft != null && !Physics.CheckSphere(exitPointLeft.position + Vector3.up * 0.8f, 0.45f, drivableMask))
+        int obstacleMask = (1 << 0) | (1 << 7); // Buildings + Other Vehicles
+        Vector3 leftCandidate = exitPointLeft != null ? exitPointLeft.position : transform.position - transform.right * 2.1f;
+        Vector3 rightCandidate = transform.position + transform.right * 2.1f;
+        Vector3 chosen = !Physics.CheckSphere(leftCandidate + Vector3.up * 0.9f, 0.45f, obstacleMask, QueryTriggerInteraction.Ignore)
+            ? leftCandidate
+            : (!Physics.CheckSphere(rightCandidate + Vector3.up * 0.9f, 0.45f, obstacleMask, QueryTriggerInteraction.Ignore)
+                ? rightCandidate
+                : transform.position + Vector3.up * 2.0f);
+
+        if (Physics.Raycast(chosen + Vector3.up * 1.5f, Vector3.down, out RaycastHit hit, 5f, drivableMask, QueryTriggerInteraction.Ignore))
         {
-            return exitPointLeft.position;
+            chosen.y = hit.point.y + 0.08f;
         }
-        return transform.position + transform.right * 2.1f + Vector3.up * 0.25f;
+        else if (chosen.y < 0.08f)
+        {
+            chosen.y = 0.08f;
+        }
+        return chosen;
     }
 
     private void ApplyRollingDrag()

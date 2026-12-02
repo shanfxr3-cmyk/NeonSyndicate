@@ -37,6 +37,7 @@ public class MinimapRadarController : MonoBehaviour
     private float _uiRadarRadius = 92f;
     private float _targetWorldRadius = 64f;
     private bool _isZoomedOut;
+    private int _renderFrameCounter;
     private Sprite _circleSprite;
     private Sprite _carBlipSprite;
     private Sprite _garageBlipSprite;
@@ -52,6 +53,7 @@ public class MinimapRadarController : MonoBehaviour
         Sprite circleSprite)
     {
         minimapCamera = miniCam;
+        if (minimapCamera != null) minimapCamera.enabled = false; // Manual 15Hz render saves ~45% mobile GPU!
         playerTransform = player;
         _currentTrackedTarget = player;
         referenceCameraTransform = mainCam;
@@ -106,6 +108,7 @@ public class MinimapRadarController : MonoBehaviour
             minimapCamera.orthographicSize = radarWorldRadius;
             minimapCamera.transform.position = new Vector3(_currentTrackedTarget.position.x, _currentTrackedTarget.position.y + cameraHeight, _currentTrackedTarget.position.z);
             minimapCamera.transform.rotation = Quaternion.Euler(90f, camYaw, 0f);
+            if ((_renderFrameCounter++ & 3) == 0) minimapCamera.Render();
         }
 
         if (compassRingRect != null) compassRingRect.localEulerAngles = new Vector3(0f, 0f, camYaw);

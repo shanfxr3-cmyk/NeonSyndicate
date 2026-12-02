@@ -81,6 +81,55 @@ public static class NeonSmoothMeshFactory
         return mat;
     }
 
+    private static Texture2D _softParticleTex;
+
+    /// <summary>
+    /// Creates a soft, alpha-blended circular radial puff material (Sprites/Default) so smoke,
+    /// fire, sparks, and exhaust flames are smooth transparent particles — NEVER opaque squares!
+    /// </summary>
+    public static Material CreateSoftParticleMaterial(Color tint)
+    {
+        if (_softParticleTex == null)
+        {
+            const int sz = 64;
+            _softParticleTex = new Texture2D(sz, sz, TextureFormat.RGBA32, false);
+            _softParticleTex.wrapMode = TextureWrapMode.Clamp;
+            Color32[] px = new Color32[sz * sz];
+            float c = sz * 0.5f;
+            for (int y = 0; y < sz; y++)
+            {
+                for (int x = 0; x < sz; x++)
+                {
+                    float dx = (x + 0.5f - c) / c;
+                    float dy = (y + 0.5f - c) / c;
+                    float r2 = dx * dx + dy * dy;
+                    float alpha = r2 >= 1f ? 0f : Mathf.Pow(1f - r2, 2.2f);
+                    px[y * sz + x] = new Color(1f, 1f, 1f, alpha);
+                }
+            }
+            _softParticleTex.SetPixels32(px);
+            _softParticleTex.Apply();
+        }
+
+        Material tmpl = Resources.Load<Material>("NeonMaterials/Sprite_Particle_Base");
+        Material mat;
+        if (tmpl != null)
+        {
+            mat = new Material(tmpl);
+        }
+        else
+        {
+            Shader s = Shader.Find("Sprites/Default") ?? Shader.Find("Universal Render Pipeline/Particles/Unlit");
+            mat = s != null ? new Material(s) : new Material(GetSafeUnlitTemplate());
+        }
+
+        mat.mainTexture = _softParticleTex;
+        if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", _softParticleTex);
+        if (mat.HasProperty("_Color")) mat.SetColor("_Color", tint);
+        if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", tint);
+        return mat;
+    }
+
     /// <summary>
     /// Bright sunlit Los Santos / Vice City coastal asphalt with realistic stone aggregate,
     /// double-yellow center divider, and crisp white lane stripes.
@@ -413,9 +462,12 @@ public static class NeonSmoothMeshFactory
         GameObject dome = GameObject.CreatePrimitive(PrimitiveType.Sphere);
         dome.name = "CoastalDaylightSkyDome";
         Object.Destroy(dome.GetComponent<Collider>());
-        dome.transform.SetParent(followParent, false);
-        dome.transform.localPosition = Vector3.zero;
-        dome.transform.localScale = new Vector3(-340f, 340f, 340f); // Inverted sphere rendered from inside
+        dome.layer = 1; // TransparentFX (excluded from MinimapCamera and Physics!)
+        dome.transform.position = followParent != null ? followParent.position : Vector3.zero;
+        dome.transform.rotation = Quaternion.identity;
+        dome.transform.localScale = new Vector3(-360f, 360f, 360f); // Inverted sphere rendered from inside
+        SkyDomeFollower follower = dome.AddComponent<SkyDomeFollower>();
+        follower.Target = followParent;
 
         Texture2D skyTex = new Texture2D(16, 256, TextureFormat.RGBA32, false);
         skyTex.wrapMode = TextureWrapMode.Clamp;

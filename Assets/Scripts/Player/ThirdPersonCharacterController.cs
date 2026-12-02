@@ -17,7 +17,7 @@ public class ThirdPersonCharacterController : MonoBehaviour
     [SerializeField] private Transform cameraFollowTarget;
     [SerializeField] private LayerMask vehicleLayerMask = 1 << 7;
     [SerializeField] private LayerMask groundLayerMask = ~0;
-    [SerializeField] private LayerMask combatHitMask = ~0;
+    [SerializeField] private LayerMask combatHitMask = ~(1 << 6);
 
     [Header("Locomotion")]
     [SerializeField] private float walkSpeed = 2.4f;
@@ -59,6 +59,23 @@ public class ThirdPersonCharacterController : MonoBehaviour
     private string _clipWalk;
     private string _clipRun;
     private string _activeLegacyClip;
+
+    // Loaded Humanoid Bone Cache (world-space FromToRotation seated driving pose + anti-T-pose guard)
+    private Transform _loadedModelRoot;
+    private Transform _boneHips;
+    private Transform _boneSpine;
+    private Transform _boneLeftArm;
+    private Transform _boneRightArm;
+    private Transform _boneLeftForeArm;
+    private Transform _boneRightForeArm;
+    private Transform _boneLeftHand;
+    private Transform _boneRightHand;
+    private Transform _boneLeftUpLeg;
+    private Transform _boneRightUpLeg;
+    private Transform _boneLeftLeg;
+    private Transform _boneRightLeg;
+    private Transform _boneLeftFoot;
+    private Transform _boneRightFoot;
 
     // Procedural Articulated Fallback Limb Pivots
     private Transform _torsoPivot;
@@ -118,6 +135,31 @@ public class ThirdPersonCharacterController : MonoBehaviour
     public void BindExternalAnimator(Animator externalAnimator)
     {
         animator = externalAnimator;
+    }
+
+    public void BindLoadedHumanoidRoot(Transform modelRoot)
+    {
+        _loadedModelRoot = modelRoot;
+        if (modelRoot == null) return;
+
+        foreach (Transform t in modelRoot.GetComponentsInChildren<Transform>(true))
+        {
+            string n = t.name.ToLowerInvariant();
+            if (n.EndsWith("hips")) _boneHips = t;
+            else if (n.EndsWith("spine1") || n.EndsWith("spine")) _boneSpine = t;
+            else if (n.Contains("leftarm") && !n.Contains("fore")) _boneLeftArm = t;
+            else if (n.Contains("rightarm") && !n.Contains("fore")) _boneRightArm = t;
+            else if (n.Contains("leftforearm")) _boneLeftForeArm = t;
+            else if (n.Contains("rightforearm")) _boneRightForeArm = t;
+            else if (n.Contains("lefthand") && !n.Contains("thumb") && !n.Contains("index") && !n.Contains("middle") && !n.Contains("ring") && !n.Contains("pinky")) _boneLeftHand = t;
+            else if (n.Contains("righthand") && !n.Contains("thumb") && !n.Contains("index") && !n.Contains("middle") && !n.Contains("ring") && !n.Contains("pinky")) _boneRightHand = t;
+            else if (n.Contains("leftupleg")) _boneLeftUpLeg = t;
+            else if (n.Contains("rightupleg")) _boneRightUpLeg = t;
+            else if (n.Contains("leftleg") && !n.Contains("up")) _boneLeftLeg = t;
+            else if (n.Contains("rightleg") && !n.Contains("up")) _boneRightLeg = t;
+            else if (n.Contains("leftfoot") && !n.Contains("toe")) _boneLeftFoot = t;
+            else if (n.Contains("rightfoot") && !n.Contains("toe")) _boneRightFoot = t;
+        }
     }
 
     public void BindLegacyAnimation(Animation legacyAnim)
@@ -264,6 +306,15 @@ public class ThirdPersonCharacterController : MonoBehaviour
 
         Vector3 velocity = moveDir * _currentHorizSpeed + slopeSlide + Vector3.up * _verticalVelocity;
         _cc.Move(velocity * Time.deltaTime);
+
+        // Hard world floor guard so player can never fall under the city
+        if (transform.position.y < -1.2f)
+        {
+            _cc.enabled = false;
+            transform.position = new Vector3(transform.position.x, 0.5f, transform.position.z);
+            _verticalVelocity = 0f;
+            _cc.enabled = true;
+        }
     }
 
     private void HandleCombat()
@@ -359,8 +410,12 @@ public class ThirdPersonCharacterController : MonoBehaviour
         transform.localPosition = Vector3.zero;
         transform.localRotation = Quaternion.identity;
 
-        // Seat driver cleanly inside closed cabin roof
-        if (_legacyAnimation != null) _legacyAnimation.transform.localScale = new Vector3(0.78f, 0.78f, 0.78f);
+        // Lower visual root slightly inside sports car bucket seat so head sits cleanly behind windshield
+        if (_loadedModelRoot != null)
+        {
+            _loadedModelRoot.localPosition = new Vector3(0f, -0.64f, -0.08f);
+            _loadedModelRoot.localScale = new Vector3(0.84f, 0.84f, 0.84f);
+        }
 
         CurrentState = PlayerState.Driving;
         vehicle.SetPlayerOccupied(true);
@@ -385,7 +440,11 @@ public class ThirdPersonCharacterController : MonoBehaviour
         CurrentState = PlayerState.ExitingVehicle;
         vehicle.SetPlayerOccupied(false);
 
-        if (_legacyAnimation != null) _legacyAnimation.transform.localScale = Vector3.one;
+        if (_loadedModelRoot != null)
+        {
+            _loadedModelRoot.localPosition = Vector3.zero;
+            _loadedModelRoot.localScale = Vector3.one;
+        }
         if (animator != null && animator.runtimeAnimatorController != null) animator.SetTrigger(HashExitVeh);
         transform.SetParent(null, true);
 
@@ -460,15 +519,100 @@ public class ThirdPersonCharacterController : MonoBehaviour
         if (animator == null || animator.runtimeAnimatorController == null) return;
 
         animator.SetBool(HashIsDriving, driving);
-        animator.SetBool(HashIsGrounded, _isGrounded || driving);
-        animator.SetFloat(HashVertVel, driving ? 0f : _verticalVelocity);
-        animator.SetBool(HashIsSprinting, !driving && InputRouter.Instance != null && InputRouter.Instance.IsSprinting && _currentHorizSpeed > jogSpeed + 0.5f);
-        animator.SetBool(HashIsAiming, !driving && InputRouter.Instance != null && InputRouter.Instance.IsAiming);
         animator.SetFloat(HashSpeed, driving ? 0f : _currentHorizSpeed, 0.1f, Time.deltaTime);
+    }
+
+    private void LateUpdate()
+    {
+        if (_loadedModelRoot == null) return;
+
+        if (CurrentState == PlayerState.Driving && CurrentVehicle != null)
+        {
+            // Coordinate-axis-independent world-space seated driving pose!
+            Transform v = CurrentVehicle.transform;
+            Vector3 vFwd = v.forward;
+            Vector3 vUp = v.up;
+            Vector3 vRight = v.right;
+
+            // Thighs forward in bucket seat, knees bent down toward pedals
+            if (_boneLeftUpLeg != null && _boneLeftLeg != null)
+                AimBone(_boneLeftUpLeg, _boneLeftLeg, (vFwd * 0.94f + vUp * 0.14f - vRight * 0.10f).normalized);
+            if (_boneRightUpLeg != null && _boneRightLeg != null)
+                AimBone(_boneRightUpLeg, _boneRightLeg, (vFwd * 0.94f + vUp * 0.14f + vRight * 0.10f).normalized);
+            if (_boneLeftLeg != null && _boneLeftFoot != null)
+                AimBone(_boneLeftLeg, _boneLeftFoot, (vFwd * 0.48f - vUp * 0.88f).normalized);
+            if (_boneRightLeg != null && _boneRightFoot != null)
+                AimBone(_boneRightLeg, _boneRightFoot, (vFwd * 0.48f - vUp * 0.88f).normalized);
+
+            // Upper arms & forearms reaching cleanly forward onto the steering wheel!
+            if (_boneLeftArm != null && _boneLeftForeArm != null)
+                AimBone(_boneLeftArm, _boneLeftForeArm, (vFwd * 0.72f - vUp * 0.58f - vRight * 0.15f).normalized);
+            if (_boneRightArm != null && _boneRightForeArm != null)
+                AimBone(_boneRightArm, _boneRightForeArm, (vFwd * 0.72f - vUp * 0.58f + vRight * 0.15f).normalized);
+
+            if (_boneLeftForeArm != null && _boneLeftHand != null)
+            {
+                Vector3 targetDir = CurrentVehicle.LeftHandIKTarget != null
+                    ? (CurrentVehicle.LeftHandIKTarget.position - _boneLeftForeArm.position).normalized
+                    : (vFwd * 0.92f + vUp * 0.18f + vRight * 0.22f).normalized;
+                AimBone(_boneLeftForeArm, _boneLeftHand, targetDir);
+            }
+            if (_boneRightForeArm != null && _boneRightHand != null)
+            {
+                Vector3 targetDir = CurrentVehicle.RightHandIKTarget != null
+                    ? (CurrentVehicle.RightHandIKTarget.position - _boneRightForeArm.position).normalized
+                    : (vFwd * 0.92f + vUp * 0.18f - vRight * 0.22f).normalized;
+                AimBone(_boneRightForeArm, _boneRightHand, targetDir);
+            }
+            return;
+        }
+
+        // Auto T-Pose Detector on foot: if arms are ever stuck horizontally outward, smoothly animate in world space!
+        if (_boneLeftArm != null && _boneLeftForeArm != null && _boneRightArm != null && _boneRightForeArm != null)
+        {
+            Vector3 lDir = (_boneLeftForeArm.position - _boneLeftArm.position).normalized;
+            Vector3 rDir = (_boneRightForeArm.position - _boneRightArm.position).normalized;
+            bool isTPosed = (Vector3.Dot(lDir, Vector3.down) < 0.35f) && (Vector3.Dot(rDir, Vector3.down) < 0.35f);
+
+            if (isTPosed)
+            {
+                float speedRatio = Mathf.Clamp01(_currentHorizSpeed / sprintSpeed);
+                float swing = Mathf.Sin(_gaitPhase) * 0.52f * speedRatio;
+                Vector3 fwd = transform.forward;
+                Vector3 right = transform.right;
+
+                AimBone(_boneLeftArm, _boneLeftForeArm, (Vector3.down - right * 0.16f + fwd * swing).normalized);
+                AimBone(_boneRightArm, _boneRightForeArm, (Vector3.down + right * 0.16f - fwd * (_attackAnimTimer > 0f ? -0.95f : swing)).normalized);
+                if (_boneLeftHand != null) AimBone(_boneLeftForeArm, _boneLeftHand, (Vector3.down + fwd * (0.16f + swing)).normalized);
+                if (_boneRightHand != null) AimBone(_boneRightForeArm, _boneRightHand, (Vector3.down + fwd * (_attackAnimTimer > 0f ? 0.95f : (0.16f - swing))).normalized);
+
+                if (_boneLeftUpLeg != null && _boneLeftLeg != null)
+                    AimBone(_boneLeftUpLeg, _boneLeftLeg, (Vector3.down - fwd * (swing * 1.25f)).normalized);
+                if (_boneRightUpLeg != null && _boneRightLeg != null)
+                    AimBone(_boneRightUpLeg, _boneRightLeg, (Vector3.down + fwd * (swing * 1.25f)).normalized);
+                if (_boneLeftLeg != null && _boneLeftFoot != null)
+                    AimBone(_boneLeftLeg, _boneLeftFoot, (Vector3.down - fwd * Mathf.Max(0f, swing * 0.9f)).normalized);
+                if (_boneRightLeg != null && _boneRightFoot != null)
+                    AimBone(_boneRightLeg, _boneRightFoot, (Vector3.down - fwd * Mathf.Max(0f, -swing * 0.9f)).normalized);
+            }
+        }
+    }
+
+    private static void AimBone(Transform bone, Transform child, Vector3 desiredWorldDir)
+    {
+        Vector3 currentDir = child.position - bone.position;
+        if (currentDir.sqrMagnitude < 0.0001f || desiredWorldDir.sqrMagnitude < 0.0001f) return;
+        bone.rotation = Quaternion.FromToRotation(currentDir.normalized, desiredWorldDir.normalized) * bone.rotation;
     }
 
     private void UpdateProceduralArticulation()
     {
+        float speedRatio = Mathf.Clamp01(_currentHorizSpeed / sprintSpeed);
+        if (CurrentState == PlayerState.OnFoot && speedRatio > 0.05f && _isGrounded)
+            _gaitPhase += Time.deltaTime * Mathf.Lerp(6.5f, 13.5f, speedRatio);
+        else
+            _gaitPhase = Mathf.Lerp(_gaitPhase, 0f, Time.deltaTime * 6f);
+
         if (_torsoPivot == null || _leftArmPivot == null || _rightArmPivot == null) return;
 
         if (CurrentState == PlayerState.Driving)
@@ -480,10 +624,6 @@ public class ThirdPersonCharacterController : MonoBehaviour
             if (_rightLegPivot != null) _rightLegPivot.localRotation = Quaternion.Euler(-82f, 0f, 0f);
             return;
         }
-
-        float speedRatio = Mathf.Clamp01(_currentHorizSpeed / sprintSpeed);
-        if (speedRatio > 0.05f && _isGrounded) _gaitPhase += Time.deltaTime * Mathf.Lerp(6f, 13.5f, speedRatio);
-        else _gaitPhase = Mathf.Lerp(_gaitPhase, 0f, Time.deltaTime * 6f);
 
         float swing = Mathf.Sin(_gaitPhase) * 38f * speedRatio;
         float punch = _attackAnimTimer > 0f ? -85f : 0f;

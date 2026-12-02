@@ -50,6 +50,9 @@ public class NeonAssetRegistry : MonoBehaviour
         return fileName;
     }
 
+    /// <summary>
+    /// Instantiates the smooth 3D model directly under targetParent (NO extra parent layer that breaks AnimationClip bone paths!).
+    /// </summary>
     public async Task<GameObject> InstantiateGlbModelAsync(
         string fileName,
         Transform targetParent,
@@ -66,19 +69,15 @@ public class NeonAssetRegistry : MonoBehaviour
         GameObject nativePrefab = Resources.Load<GameObject>(resourceName);
         if (nativePrefab != null)
         {
-            GameObject holder = new GameObject($"NativeModel_{Path.GetFileNameWithoutExtension(canonical)}");
-            holder.transform.SetParent(targetParent, false);
-            holder.transform.localPosition = localOffset;
-            holder.transform.localRotation = Quaternion.Euler(localEuler);
-            holder.transform.localScale = localScale;
+            // Instantiate DIRECTLY under targetParent so AnimationClip relative bone paths match 1:1!
+            GameObject instance = Instantiate(nativePrefab, targetParent, false);
+            instance.name = $"NativeModel_{Path.GetFileNameWithoutExtension(canonical)}";
+            instance.transform.localPosition = localOffset;
+            instance.transform.localRotation = Quaternion.Euler(localEuler);
+            instance.transform.localScale = localScale;
 
-            GameObject instance = Instantiate(nativePrefab, holder.transform, false);
-            instance.transform.localPosition = Vector3.zero;
-            instance.transform.localRotation = Quaternion.identity;
-            instance.transform.localScale = Vector3.one;
-
-            RepairLoadedRenderers(holder, targetParent.gameObject.layer);
-            return holder;
+            RepairLoadedRenderers(instance, targetParent.gameObject.layer);
+            return instance;
         }
 
         // PATH 2 (BACKUP): Runtime glTFast loader from StreamingAssets / Persistent Cache / HTTPS
@@ -189,17 +188,38 @@ public class NeonAssetRegistry : MonoBehaviour
             fallbackVisualRoot.SetActive(false);
         }
 
-        Animation legacyAnim = mounted.GetComponentInChildren<Animation>(true);
-        if (legacyAnim != null)
-        {
-            character.BindLegacyAnimation(legacyAnim);
-        }
+        string baseName = Path.GetFileNameWithoutExtension(ResolveCanonicalKey(glbFileName));
+        RuntimeAnimatorController compiledCtrl = Resources.Load<RuntimeAnimatorController>($"Animators/{baseName}_Controller");
 
-        Animator animator = mounted.GetComponentInChildren<Animator>(true);
-        if (animator != null)
+        if (compiledCtrl != null)
         {
+            // Remove any conflicting Legacy Animation component before binding Mecanim Animator
+            foreach (Animation oldLegacy in mounted.GetComponentsInChildren<Animation>(true))
+            {
+                Destroy(oldLegacy);
+            }
+
+            Animator animator = mounted.GetComponent<Animator>();
+            if (animator == null) animator = mounted.GetComponentInChildren<Animator>(true);
+            if (animator == null) animator = mounted.AddComponent<Animator>();
+
+            animator.runtimeAnimatorController = compiledCtrl;
+            animator.applyRootMotion = false;
+            animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+            animator.Rebind();
+            animator.Update(0f);
             character.BindExternalAnimator(animator);
         }
+        else
+        {
+            Animation legacyAnim = mounted.GetComponentInChildren<Animation>(true);
+            if (legacyAnim != null)
+            {
+                character.BindLegacyAnimation(legacyAnim);
+            }
+        }
+
+        character.BindLoadedHumanoidRoot(mounted.transform);
     }
 
     public async void TryUpgradePedestrianVisualAsync(Transform pedRoot, string glbFileName, GameObject fallbackVisualRoot)
@@ -220,16 +240,47 @@ public class NeonAssetRegistry : MonoBehaviour
             fallbackVisualRoot.SetActive(false);
         }
 
-        Animation anim = mounted.GetComponentInChildren<Animation>(true);
-        if (anim != null)
+        string baseName = Path.GetFileNameWithoutExtension(ResolveCanonicalKey(glbFileName));
+        RuntimeAnimatorController compiledCtrl = Resources.Load<RuntimeAnimatorController>($"Animators/{baseName}_Controller");
+
+        bool hasClip = false;
+        if (compiledCtrl != null)
         {
-            foreach (AnimationState state in anim)
+            foreach (Animation oldLegacy in mounted.GetComponentsInChildren<Animation>(true))
             {
-                state.wrapMode = WrapMode.Loop;
-                anim.Play(state.name);
-                break;
+                Destroy(oldLegacy);
+            }
+
+            Animator animator = mounted.GetComponent<Animator>();
+            if (animator == null) animator = mounted.GetComponentInChildren<Animator>(true);
+            if (animator == null) animator = mounted.AddComponent<Animator>();
+
+            animator.runtimeAnimatorController = compiledCtrl;
+            animator.applyRootMotion = false;
+            animator.Rebind();
+            animator.SetFloat("Speed", 2.2f);
+            animator.Update(0f);
+            hasClip = true;
+        }
+        else
+        {
+            Animation anim = mounted.GetComponentInChildren<Animation>(true);
+            if (anim != null)
+            {
+                foreach (AnimationState state in anim)
+                {
+                    if (state.name.ToLowerInvariant().Contains("tpose")) continue;
+                    state.wrapMode = WrapMode.Loop;
+                    anim.Play(state.name);
+                    hasClip = true;
+                    break;
+                }
             }
         }
+
+        // Attach intelligent world-space anti-T-pose guard (only intervenes if arms are stuck horizontal!)
+        var guard = pedRoot.gameObject.AddComponent<ProceduralPedestrianPoseGuard>();
+        guard.BindSkeleton(mounted.transform, !hasClip);
     }
 
     private Task<GltfImport> GetOrLoadGltfImportAsync(string canonicalFileName)

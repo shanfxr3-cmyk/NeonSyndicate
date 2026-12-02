@@ -5,9 +5,10 @@ using UnityEngine;
 public class ProceduralAudioSynthesizer : MonoBehaviour
 {
     [SerializeField, Range(0f, 1f)] private float engineVolume = 0.24f;
-    [SerializeField, Range(0f, 1f)] private float tireScreechVolume = 0.22f;
-    [SerializeField, Range(0f, 1f)] private float sirenVolume = 0.16f;
-    [SerializeField, Range(0f, 1f)] private float impactSfxVolume = 0.75f;
+    [SerializeField, Range(0f, 1f)] private float tireScreechVolume = 0.20f;
+    [SerializeField, Range(0f, 1f)] private float sirenVolume = 0.14f;
+    [SerializeField, Range(0f, 1f)] private float hornVolume = 0.18f;
+    [SerializeField, Range(0f, 1f)] private float impactSfxVolume = 0.72f;
 
     private AudioSource _streamSource;
     private AudioSource _oneShotSource;
@@ -20,11 +21,15 @@ public class ProceduralAudioSynthesizer : MonoBehaviour
     private float _targetThrottle;
     private float _targetSlip;
     private bool _sirenActive;
+    private bool _pursuitSirenActive;
+    private bool _hornActive;
 
     private double _enginePhase;
     private double _harmonicPhase;
     private double _sirenPhase;
     private double _sirenLfoPhase;
+    private double _hornPhaseA;
+    private double _hornPhaseB;
     private double _screechPhase;
     private float _smoothedRpm;
     private float _smoothedSlip;
@@ -34,6 +39,8 @@ public class ProceduralAudioSynthesizer : MonoBehaviour
     private void Awake()
     {
         _sampleRate = AudioSettings.outputSampleRate;
+        if (_sampleRate <= 0) _sampleRate = 48000;
+
         AudioSource[] sources = GetComponents<AudioSource>();
         _streamSource = sources[0];
         _oneShotSource = sources.Length > 1 ? sources[1] : gameObject.AddComponent<AudioSource>();
@@ -49,6 +56,12 @@ public class ProceduralAudioSynthesizer : MonoBehaviour
 
         _impactClip = SynthesizeImpactClip(0.32f, false);
         _explosionClip = SynthesizeImpactClip(1.25f, true);
+    }
+
+    private void Update()
+    {
+        _pursuitSirenActive = WantedAndPoliceAI.IsPursuitActive;
+        _hornActive = _engineRunning && InputRouter.Instance != null && InputRouter.Instance.HornHeld;
     }
 
     private void OnEnable()
@@ -74,6 +87,7 @@ public class ProceduralAudioSynthesizer : MonoBehaviour
         _engineRunning = false;
         _targetSlip = 0f;
         _sirenActive = false;
+        _hornActive = false;
     }
 
     private void HandleTelemetry(VehicleTelemetry telemetry)
@@ -95,7 +109,8 @@ public class ProceduralAudioSynthesizer : MonoBehaviour
 
     private void OnAudioFilterRead(float[] data, int channels)
     {
-        double invSr = 1.0 / _sampleRate;
+        int sr = _sampleRate > 0 ? _sampleRate : 48000;
+        double invSr = 1.0 / sr;
         double twoPi = 2.0 * Math.PI;
 
         for (int i = 0; i < data.Length; i += channels)
@@ -116,13 +131,14 @@ public class ProceduralAudioSynthesizer : MonoBehaviour
                 double rawEngine = Math.Sin(_enginePhase * twoPi)
                                  + Math.Sin(_harmonicPhase * twoPi) * 0.55
                                  + (2.0 * _enginePhase - 1.0) * (0.25 + 0.35 * _targetThrottle);
-                float softClipped = (float)rawEngine / (1f + Mathf.Abs((float)rawEngine));
+                float rawF = (float)rawEngine;
+                float softClipped = rawF / (1f + Math.Abs(rawF));
                 sample += softClipped * engineVolume * (0.65f + 0.35f * _targetThrottle);
             }
 
-            if (_smoothedSlip > 0.28f)
+            if (_smoothedSlip > 0.32f)
             {
-                float slipGain = Math.Min(1f, (_smoothedSlip - 0.28f) * 1.6f);
+                float slipGain = Math.Min(1f, (_smoothedSlip - 0.32f) * 1.6f);
                 float white = NextWhiteNoise();
                 _lpNoiseState += 0.22f * (white - _lpNoiseState);
 
@@ -133,7 +149,7 @@ public class ProceduralAudioSynthesizer : MonoBehaviour
                 sample += squeal * slipGain * tireScreechVolume;
             }
 
-            if (_sirenActive)
+            if (_sirenActive || _pursuitSirenActive)
             {
                 _sirenLfoPhase += 0.72 * invSr;
                 if (_sirenLfoPhase >= 1.0) _sirenLfoPhase -= 1.0;
@@ -142,10 +158,22 @@ public class ProceduralAudioSynthesizer : MonoBehaviour
                 _sirenPhase += (640.0 + sweep * 520.0) * invSr;
                 if (_sirenPhase >= 1.0) _sirenPhase -= 1.0;
 
-                sample += (float)(Math.Sin(_sirenPhase * twoPi) * 0.75 + Math.Sin(_sirenPhase * twoPi * 3.0) * 0.25) * sirenVolume;
+                float gain = _sirenActive ? sirenVolume : (sirenVolume * 0.55f);
+                sample += (float)(Math.Sin(_sirenPhase * twoPi) * 0.75 + Math.Sin(_sirenPhase * twoPi * 3.0) * 0.25) * gain;
             }
 
-            sample = Mathf.Clamp(sample, -0.95f, 0.95f);
+            if (_hornActive)
+            {
+                _hornPhaseA += 420.0 * invSr;
+                if (_hornPhaseA >= 1.0) _hornPhaseA -= 1.0;
+                _hornPhaseB += 525.0 * invSr;
+                if (_hornPhaseB >= 1.0) _hornPhaseB -= 1.0;
+                sample += (float)(Math.Sin(_hornPhaseA * twoPi) * 0.5 + Math.Sin(_hornPhaseB * twoPi) * 0.5) * hornVolume;
+            }
+
+            if (sample > 0.95f) sample = 0.95f;
+            else if (sample < -0.95f) sample = -0.95f;
+
             for (int ch = 0; ch < channels; ch++) data[i + ch] = sample;
         }
     }
